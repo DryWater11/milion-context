@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+*.log
+
+# Local agent state
+/.claude/settings.local.json
+.hourglass/handoffs/
+.hourglass/reviews/
+
+# Throwaway logic demos (/prototype)
+prototypes/
+
+# Python bytecode from the skill scripts
+__pycache__/

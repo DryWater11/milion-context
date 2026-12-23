@@ -1,0 +1,29 @@
+# milion-context — Tests
+
+Part of the spec; index in [SPEC.md](SPEC.md).
+
+## Inventory
+
+| Suite | Count | Run with | Notes |
+|---|---|---|---|
+| CLI placeholder, `tests/cli.test.ts` | 2 | `npm test` | Node's built-in runner; no framework dependency |
+
+The skills carry their own tests, which `npm test` does not run: `.claude/skills/bookkeep/test_audit.py` and
+`.claude/skills/pi-review/scripts/pi-run.test.mjs`.
+
+## Running one test
+
+`node --test tests/cli.test.ts`, or by name: `node --test --test-name-pattern="version" tests/cli.test.ts`.
+
+## Gated / slow suites
+
+None yet. Tests against the real Anthropic API will need their own switch, because they spend the user's quota.
+
+## Fixtures and golden files
+
+None yet. Recorded traffic contains private content and credentials: a fixture is written by hand or scrubbed, never
+a raw capture.
+
+## Coverage gaps
+
+1. Everything the project is for: no proxy, engine or settings code exists yet.

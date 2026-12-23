@@ -1,0 +1,54 @@
+# Claude Code — how it connects to the proxy
+
+Part of the spec; index in [SPEC.md](../SPEC.md).
+
+**Where.** No code yet (**planned**: M0 forwards, M2 adds `mc on` and `mc off`). Facts are from the Claude Code docs
+(`llm-gateway-protocol`, `env-vars`, `permission-modes`, `plugins-reference`), read on 2026-12-24 with 2.1.354 installed,
+unless marked **unverified**.
+
+## Design
+
+### Settings, written by a command
+
+`mc on` writes to the project's `.claude/settings.local.json`; `mc on --global` writes to `~/.claude/settings.json`
+([ADR 0003](../adr/0003-settings-changed-only-by-command.md)). The keys:
+
+| Key | Why |
+|---|---|
+| `env.ANTHROPIC_BASE_URL` | Routes the traffic. Alone, it keeps the user's claude.ai login as the active credential |
+| `env.CLAUDE_CODE_GATEWAY_HINT_HEADERS` = `1` | Makes Claude Code label each request; off by default on a custom URL |
+| one `SessionStart` hook | Starts the proxy when it is down. The port is fixed, so the URL never needs rewriting |
+
+A plugin cannot do this alone: the documented plugin manifest has no field that sets Claude Code's own environment.
+
+### Which requests are compressed
+
+By the `x-claude-code-request-class` header: `main`, `subagent` and `workflow` are conversations; `auxiliary` (titles,
+classifiers, summaries) is forwarded unchanged; `compaction` is Claude Code's own summary request. Conversations are
+keyed by `x-claude-code-session-id`, plus `x-claude-code-agent-id` when present.
+
+### Compression tools
+
+Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-tools-inside-the-proxy.md)).
+
+## Invariants
+
+- The server-side auto mode review passes through: the `anthropic-beta` value (currently
+  `dangerous-tool-use-2026-09-03`), the `safeguards` body field, the reply's `safeguard_results`, and tool-use IDs
+  are never dropped or rewritten.
+- `Authorization` and the rest of `anthropic-beta` are forwarded, or the subscription login stops working.
+- Header and body fields are open lists: an unknown one is forwarded, never rejected.
+
+## Traps
+
+- **A custom base URL changes Claude Code itself:** Remote Control is off, and some defaults differ from a direct
+  connection. No proxy code can undo that.
+- **Auto mode's fallback ends on 2027-02-16.** Until then Claude Code falls back to its own classifier requests when
+  the review does not get through, which can hide a broken pass-through.
+- **Whether `DISABLE_AUTO_COMPACT` is needed is unverified.** billion-context sets it so that Claude Code's own
+  compaction does not compete with the model's.
+- **That a `SessionStart` hook finishes before the first model request is unverified.** billion-context relies on it.
+
+## Tests
+
+None yet.
