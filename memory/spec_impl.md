@@ -6,6 +6,11 @@
 
 ## History
 
+**2026-12-24 · P1 step 3 · mc serve**
+- `mc serve [--port] [--upstream] [--upstream-proxy]` runs the proxy on 127.0.0.1:17980, with one JSON line per request.
+- A taken port exits 1; Ctrl+C exits within about a second, even with a stalled upstream proxy.
+- Tests 26/26, kernel tests 1706/1706, typecheck and lint clean. A real Ctrl+C in a terminal is not tested.
+
 **2026-12-24 · P1 step 2 · Forwarding core**
 - `src/proxy.ts` and `src/upstream.ts` forward requests and replies unchanged, through the upstream proxy when set.
 - Lint rules now hold the kernel and outbound seams.
@@ -56,9 +61,6 @@ retries a relative `.js` import as `.ts`. `proxyEnv` reached api.anthropic.com t
 connection got a 403.
 
 **Steps**
-3. `mc serve` with its options, the request log, the port-taken error and a clean stop on Ctrl+C · port one-way, rest two-way ·
-   blocked by: 2 · verify: `node --test tests/serve.test.ts` exits 0, covering a taken port and a log free of a planted
-   credential, query string and body text
 4. Live acceptance: `npm run test:live`, not part of `npm test`, runs short `claude -p` sessions in a temporary project through
    `mc serve` on a free port, without the user's settings (`--setting-sources project`, `--settings` for the environment), so
    billion-context is not involved. It covers streaming, a tool call, a subagent and auto mode, and checks from the log that

@@ -7,6 +7,18 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P1 step 3 · mc serve
+
+- **Summary:** `mc serve` runs the proxy in the foreground with a one-line-per-request log.
+- **Changes:** `src/cli.ts`, `tests/serve.test.ts`.
+- **Decisions:** the startup line goes to stderr, so stdout holds only JSON lines. Ctrl+C closes open streams at once instead of
+  waiting for them; a one-second fallback ends the process when a socket survives.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 26/26 (7 for `mc serve`); kernel tests 1706/1706.
+- **Issues and follow-ups:** three pi review rounds. Fixed: the process stayed alive after Ctrl+C while the upstream proxy had not
+  answered CONNECT (reproduced: still alive after 4 s; now 1.0 s); two weak log checks; usage text without `serve`; the last round
+  found nothing. The tests raise the signal inside the process, because Windows cannot deliver SIGINT to a child: a real
+  Ctrl+C in a terminal is not tested. A client that leaves while CONNECT is pending still leaves that socket to the proxy to close.
+
 ## 2026-12-24 · P1 step 2 · Forwarding core
 
 - **Summary:** A proxy server module and an upstream client that pass requests and replies through unchanged.
