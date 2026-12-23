@@ -7,6 +7,20 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P1 step 2 · Forwarding core
+
+- **Summary:** A proxy server module and an upstream client that pass requests and replies through unchanged.
+- **Changes:** `src/proxy.ts`, `src/upstream.ts`, `tests/proxy.test.ts`, a test-only certificate and key in `tests/fixtures/`,
+  import rules in `eslint.config.js`; new mechanism file `memory/arch/forwarding.md`.
+- **Decisions:** ESLint's built-in rules hold the kernel and outbound seams; dynamic imports are banned in `src/` because they
+  would bypass them. Narrower than the plan's "unchanged": trailers and 1xx replies other than 100 are not forwarded, and
+  header blocks over 1 MiB are refused.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 19/19 (16 for the proxy, also passing five times in a row); kernel
+  tests 1706/1706. A scratch file importing `#acp-kernel` and `node:https` made lint fail with 3 errors.
+- **Issues and follow-ups:** three pi review rounds. Fixed: two upstream socket leaks, `Expect` handling, header limits, the idle
+  timeout, a test needing `openssl` (missing in PowerShell). Rejected in round 3: an allowlist for the logged request class,
+  because it would hide classes Claude Code adds later.
+
 ## 2026-12-24 · P1 step 1 · Vendored kernel
 
 - **Summary:** billion-context's kernel is in the repo, unmodified, and builds and tests with the repo's own tools.

@@ -2,6 +2,12 @@ import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
+const kernel = { regex: '^#acp-kernel|(?:^|/)vendor/', message: 'Import the kernel only in src/engine/.' };
+const outbound = [
+  { regex: '^(?:node:)?(?:https|net|tls|http2|undici)(?:/|$)' },
+  { regex: '^(?:node:)?http$', importNames: ['default', 'request', 'get', 'Agent', 'globalAgent', 'ClientRequest'] },
+];
+
 export default defineConfig(
   // vendor/ is never edited here; .claude/ holds copied skill scripts.
   globalIgnores(['vendor/', 'dist/', 'prototypes/', '.claude/', '.hourglass/']),
@@ -21,4 +27,24 @@ export default defineConfig(
     },
   },
   { files: ['**/*.js'], extends: [js.configs.recommended] },
+  {
+    files: ['src/**/*.{ts,js}'],
+    rules: { 'no-restricted-syntax': ['error', { selector: 'ImportExpression', message: 'Use static imports in src/.' }] },
+  },
+  {
+    files: ['src/**/*.{ts,js}'],
+    ignores: ['src/upstream.ts'],
+    rules: {
+      'no-restricted-globals': ['error', { globals: ['fetch'], checkGlobalObject: true }],
+      'no-restricted-imports': ['error', { patterns: [kernel, ...outbound] }],
+    },
+  },
+  {
+    files: ['src/engine/**/*.{ts,js}'],
+    rules: { 'no-restricted-imports': ['error', { patterns: outbound }] },
+  },
+  {
+    files: ['src/upstream.ts'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [kernel] }] },
+  },
 );

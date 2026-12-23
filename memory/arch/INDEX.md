@@ -9,10 +9,11 @@ stay true, the bugs that must not come back, and the tests.
 | Topic | Read when the work touches | Covers |
 |---|---|---|
 | [claude-code.md](claude-code.md) | how Claude Code reaches the proxy, its settings keys, which requests are compressed, auto mode, subagents | `ANTHROPIC_BASE_URL`, hint headers, request classes, the start hook |
+| [forwarding.md](forwarding.md) | the proxy server, the upstream client, headers, streaming, cancelling, the upstream proxy | what is forwarded unchanged and what is not, error replies, socket leaks |
 
 ## The layers
 
-**Planned, not built.** `/grill` settles the modules in P1; only the direction and the seams below are decided.
+**Built:** the proxy server and the upstream client. The rest is **planned**; only its direction and seams are decided.
 
 ```
 cli (mc)  ──► settings editor        web UI (M3) ──► admin API
@@ -31,4 +32,5 @@ cli (mc)  ──► settings editor        web UI (M3) ──► admin API
   request goes upstream → the reply streams back, except calls to the compression tools, which the proxy answers.
 - **Seams:** only the engine host imports `vendor/acp-kernel`; only the settings editor writes Claude Code settings;
   only the session store touches the data directory; only the upstream client opens outbound connections.
-- **Enforced by:** nothing yet. P1 decides whether an ESLint import rule can hold the seams.
+- **Enforced by:** import rules in `eslint.config.js` for the kernel (only `src/engine/`) and outbound connections (only
+  `src/upstream.ts`). The other two seams get theirs when their modules exist.

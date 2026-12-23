@@ -8,6 +8,8 @@ renamed.
 | File | What it does | Main items | Spec |
 |---|---|---|---|
 | `src/cli.ts` | The `mc` command. Placeholder: prints the version, or usage with exit code 2 | — | — |
+| `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
+| `src/upstream.ts` | The upstream client, the only module with outbound connections | `createUpstream` | [forwarding.md](arch/forwarding.md) |
 
 ## `scripts/`
 
@@ -29,6 +31,8 @@ renamed.
 |---|---|---|---|
 | `tests/cli.test.ts` | Runs `src/cli.ts` as a process and checks output and exit code | — | [spec_test.md](spec_test.md) |
 | `tests/kernel.test.ts` | Imports the four kernel entry points as built and calls them | — | [spec_test.md](spec_test.md) |
+| `tests/proxy.test.ts` | Forwarding against local servers: bytes, headers, streaming, cancel, errors, upstream proxy | — | [forwarding.md](arch/forwarding.md) |
+| `tests/fixtures/test-only-*.pem` | Self-signed certificate and key for 127.0.0.1, used only by tests | — | [spec_test.md](spec_test.md) |
 
 ## Root configuration
 

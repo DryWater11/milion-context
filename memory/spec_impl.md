@@ -6,6 +6,11 @@
 
 ## History
 
+**2026-12-24 · P1 step 2 · Forwarding core**
+- `src/proxy.ts` and `src/upstream.ts` forward requests and replies unchanged, through the upstream proxy when set.
+- Lint rules now hold the kernel and outbound seams.
+- Tests 19/19, kernel tests 1706/1706, typecheck and lint clean. Trailers and 1xx replies other than 100 are not forwarded.
+
 **2026-12-24 · P1 step 1 · Vendored kernel**
 - billion-context's kernel 0.0.223 is copied unmodified into `vendor/acp-kernel` and compiled by `npm ci`;
   `scripts/update-kernel.ts` replaces it from a tag.
@@ -51,12 +56,6 @@ retries a relative `.js` import as `.ts`. `proxyEnv` reached api.anthropic.com t
 connection got a 403.
 
 **Steps**
-2. Forwarding core: the upstream client and the proxy server as separate modules, tested against a local fake upstream and a
-   recording CONNECT proxy (byte equality with gzip and binary bodies, SSE chunks arriving before the reply ends, repeated and
-   unknown headers, error replies, cancel, 502, proxy used when set and unused when unset despite `HTTPS_PROXY`); ESLint
-   import rules for the seams that exist (kernel, outbound connections) · two-way · blocked by: none · verify:
-   `node --test tests/proxy.test.ts && npm run lint` exits 0, and a scratch `src/` file importing `#acp-kernel` or `node:https`
-   makes `npm run lint` fail
 3. `mc serve` with its options, the request log, the port-taken error and a clean stop on Ctrl+C · port one-way, rest two-way ·
    blocked by: 2 · verify: `node --test tests/serve.test.ts` exits 0, covering a taken port and a log free of a planted
    credential, query string and body text
