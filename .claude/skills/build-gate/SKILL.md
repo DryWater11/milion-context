@@ -36,6 +36,7 @@ makes those remote checks **open** too. A check that runs and fails is not a gap
 3. **Test**:
    ```
    npm test
+   npm run test:kernel
    ```
    Record each suite's pass/fail counts as printed.
 3a. **Lint** (local, once):
@@ -52,7 +53,7 @@ makes those remote checks **open** too. A check that runs and fails is not a gap
 One bullet, ready for the History entry:
 
 ```
-typecheck 0 errors; lint 0 findings; tests <passed>/<total>, 0 failures
+typecheck 0 errors; lint 0 findings; tests <passed>/<total>, 0 failures; kernel tests <passed>/<total>
 ```
 
 Then a list of anything not run, with the reason. Failures stop here: hand over to debugging, do not record.

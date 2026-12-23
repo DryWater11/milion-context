@@ -1,10 +1,15 @@
 # milion-context — Implementation Status
 
-**Status:** genesis; milestone M0 is planned as P1. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
+**Status:** genesis; milestone M0 is in progress as P1. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
 
 **Rules:** `/bookkeep` holds the record rules (plans, the 10-entry History, the detail file).
 
 ## History
+
+**2026-12-24 · P1 step 1 · Vendored kernel**
+- billion-context's kernel 0.0.223 is copied unmodified into `vendor/acp-kernel` and compiled by `npm ci`;
+  `scripts/update-kernel.ts` replaces it from a tag.
+- Git tree hash equals upstream's; kernel tests 1706/1706, own tests 3/3, typecheck and lint clean.
 
 **2026-12-24 · setup · impl-pi variant added**
 - `/impl-pi` runs a plan with pi building and a separate pi session reviewing; the main thread orchestrates, checks,
@@ -46,11 +51,6 @@ retries a relative `.js` import as `.ts`. `proxyEnv` reached api.anthropic.com t
 connection got a 403.
 
 **Steps**
-1. Vendored kernel: `vendor/acp-kernel` from tag v0.1.219 with line endings kept (`.gitattributes`), its origin in
-   `vendor/acp-kernel.json` (tag, commit, version, tree hash), `scripts/update-kernel.ts` (`--tag`, `--proxy`) that replaces the
-   whole copy, the `prepare` build, `npm run test:kernel`, attribution links in `README.md`, a test that imports the four entry
-   points · two-way · blocked by: none · verify: `npm ci && npm run typecheck && npm run test:kernel && npm test` exits 0,
-   and after staging, `git ls-tree $(git write-tree) vendor/acp-kernel` shows tree `cc343a7df20a7f08ab8d61c8bbf141274cabe4d0`
 2. Forwarding core: the upstream client and the proxy server as separate modules, tested against a local fake upstream and a
    recording CONNECT proxy (byte equality with gzip and binary bodies, SSE chunks arriving before the reply ends, repeated and
    unknown headers, error replies, cancel, 502, proxy used when set and unused when unset despite `HTTPS_PROXY`); ESLint

@@ -5,12 +5,20 @@
   "description": "Personal context-compression proxy for Claude Code and pi, built on billion-context's acp-kernel.",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=24.5"
   },
   "bin": {
     "mc": "src/cli.ts"
   },
+  "imports": {
+    "#acp-kernel": "./vendor/acp-kernel/dist/index.js",
+    "#acp-kernel/wire": "./vendor/acp-kernel/dist/wire/index.js",
+    "#acp-kernel/panel": "./vendor/acp-kernel/dist/panel/index.js",
+    "#acp-kernel/persist": "./vendor/acp-kernel/dist/persist/index.js"
+  },
   "scripts": {
+    "prepare": "node -e \"require('node:fs').rmSync('vendor/acp-kernel/dist', { recursive: true, force: true })\" && tsc -p tsconfig.kernel.json",
+    "test:kernel": "node --import ./scripts/kernel-resolver.ts --test \"vendor/acp-kernel/tests/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "test": "node --test \"tests/**/*.test.ts\""

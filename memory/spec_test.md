@@ -7,6 +7,8 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 | Suite | Count | Run with | Notes |
 |---|---|---|---|
 | CLI placeholder, `tests/cli.test.ts` | 2 | `npm test` | Node's built-in runner; no framework dependency |
+| Kernel smoke test, `tests/kernel.test.ts` | 1 | `npm test` | Needs the built `dist/` |
+| The kernel's own tests, `vendor/acp-kernel/tests/` | 1706 | `npm run test:kernel` | About 5 s; not part of `npm test` |
 
 The skills carry their own tests, which `npm test` does not run: `.claude/skills/bookkeep/test_audit.py` and
 `.claude/skills/pi-review/scripts/pi-run.test.mjs`.

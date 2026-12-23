@@ -1,0 +1,12 @@
+{
+  "extends": "./vendor/acp-kernel/tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./vendor/acp-kernel/src",
+    "outDir": "./vendor/acp-kernel/dist",
+    "types": ["node"],
+    "paths": {
+      "acp-kernel": ["./vendor/acp-kernel/src/index.ts"],
+      "acp-kernel/*": ["./vendor/acp-kernel/src/*"]
+    }
+  }
+}

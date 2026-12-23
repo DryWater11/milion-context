@@ -9,11 +9,26 @@ renamed.
 |---|---|---|---|
 | `src/cli.ts` | The `mc` command. Placeholder: prints the version, or usage with exit code 2 | — | — |
 
+## `scripts/`
+
+| File | What it does | Main items | Spec |
+|---|---|---|---|
+| `scripts/update-kernel.ts` | Replaces `vendor/acp-kernel` with the `kernel/` folder of a billion-context tag | `--tag`, `--proxy` | [spec_build.md](spec_build.md) |
+| `scripts/kernel-resolver.ts` | Lets Node run the kernel's tests from source by trying `.ts` for a missing `.js` import | — | [spec_build.md](spec_build.md) |
+
+## `vendor/`
+
+| File | What it does | Main items | Spec |
+|---|---|---|---|
+| `vendor/acp-kernel/` | The kernel, an unmodified upstream copy; its `dist/` is built, not committed | — | [ADR 0001](adr/0001-unmodified-kernel-copy.md) |
+| `vendor/acp-kernel.json` | Where the copy came from: tag, commit, version, git tree hash | `tree` | [spec_build.md](spec_build.md) |
+
 ## `tests/`
 
 | File | What it does | Main items | Spec |
 |---|---|---|---|
 | `tests/cli.test.ts` | Runs `src/cli.ts` as a process and checks output and exit code | — | [spec_test.md](spec_test.md) |
+| `tests/kernel.test.ts` | Imports the four kernel entry points as built and calls them | — | [spec_test.md](spec_test.md) |
 
 ## Root configuration
 
@@ -21,4 +36,5 @@ renamed.
 |---|---|---|---|
 | `package.json` | Scripts, the `mc` bin entry, dependency ranges | `typecheck`, `lint`, `test` | [spec_build.md](spec_build.md) |
 | `tsconfig.json` | Strict type check without output; only syntax Node can strip | `erasableSyntaxOnly` | [spec_build.md](spec_build.md) |
+| `tsconfig.kernel.json` | Compiles the vendored kernel to its `dist/`, mapping its self-imports to source | `paths` | [spec_build.md](spec_build.md) |
 | `eslint.config.js` | Lint rules; ignores `vendor/` and the skill scripts | `recommendedTypeChecked` | [spec_build.md](spec_build.md) |

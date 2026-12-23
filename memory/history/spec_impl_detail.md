@@ -7,6 +7,19 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P1 step 1 · Vendored kernel
+
+- **Summary:** billion-context's kernel is in the repo, unmodified, and builds and tests with the repo's own tools.
+- **Changes:** `vendor/acp-kernel/` (upstream `kernel/` at tag v0.1.219, kernel 0.0.223), `vendor/acp-kernel.json` (its origin),
+  `scripts/update-kernel.ts`, `scripts/kernel-resolver.ts`, `tsconfig.kernel.json`, `.gitattributes`, `README.md` (attribution),
+  `tests/kernel.test.ts`; `prepare`, `test:kernel` and four `#acp-kernel` imports in `package.json`; Node 24.5 or later.
+- **Decisions:** the compiled `dist/` is not committed; `npm ci` rebuilds it. The update script takes the proxy through
+  git's environment and hides git's own messages, because both can contain proxy credentials.
+- **Results:** git tree `cc343a7df20a7f08ab8d61c8bbf141274cabe4d0`, identical to upstream; `npm ci` clean; typecheck 0 errors; lint 0
+  findings; tests 3/3; kernel tests 1706/1706. The update script was run for real twice.
+- **Issues and follow-ups:** pi review round 1 found two defects in the update script (a cleanup failure reported as a
+  failed update; proxy credentials in errors), both fixed; round 2 found none.
+
 ## 2026-12-24 · setup · impl-pi variant added
 
 - **Summary:** A variant of `/impl` for plans the user wants pi to build.
