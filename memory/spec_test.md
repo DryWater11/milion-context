@@ -21,7 +21,8 @@ The skills carry their own tests, which `npm test` does not run: `.claude/skills
 
 ## Gated / slow suites
 
-None yet. Tests against the real Anthropic API will need their own switch, because they spend the user's quota.
+`npm run test:live` (`tests/live.ts`, about 25 s): three short Sonnet sessions of the installed Claude Code through `mc serve`. It
+spends the user's quota, so it runs only when asked. Set `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808` first; unset means direct.
 
 ## Fixtures and golden files
 

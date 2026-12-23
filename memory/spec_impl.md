@@ -1,10 +1,15 @@
 # milion-context — Implementation Status
 
-**Status:** genesis; milestone M0 is in progress as P1. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
+**Status:** genesis; milestone M0 is shipped; M1 is next and has no plan yet. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
 
 **Rules:** `/bookkeep` holds the record rules (plans, the 10-entry History, the detail file).
 
 ## History
+
+**2026-12-24 · P1 step 4 · Live acceptance, M0 complete**
+- Real Claude Code sessions with streaming, a tool, a subagent and auto mode pass through `mc serve` (`npm run test:live`, 22 s).
+- Auto mode's server-side review gets through: requested and answered in both `main` requests of a probe session.
+- Tests 26/26, kernel tests 1706/1706, typecheck and lint clean. The user confirmed the interactive check.
 
 **2026-12-24 · P1 step 3 · mc serve**
 - `mc serve [--port] [--upstream] [--upstream-proxy]` runs the proxy on 127.0.0.1:17980, with one JSON line per request.
@@ -32,51 +37,12 @@
 
 ## Plans
 
-### P1 — M0 Foundation
-
-**Goal.** The vendored kernel, and a proxy that forwards Claude Code traffic unchanged through the upstream proxy.
-
-**Scope.** Milestone M0 in [roadmap.md](roadmap.md), with its acceptance criteria. Out of scope: compression, engine
-host, recording and the definition of "the same compression" (all M1); config files and `mc on` (M2).
-
-**Decisions** (user, 2026-12-24)
-- **Kernel build:** commit only the untouched upstream `kernel/` folder (source, tests, license). npm's `prepare` script
-  compiles it with the repo's own TypeScript into the git-ignored `vendor/acp-kernel/dist`. No new packages. Code imports
-  it through `package.json` `imports` (`#acp-kernel`, `#acp-kernel/wire`, `#acp-kernel/panel`, `#acp-kernel/persist`).
-- **Port:** 17980 on 127.0.0.1 only. Taken: report it and exit non-zero, never move to another port.
-- **Command:** `mc serve [--port n] [--upstream url] [--upstream-proxy url]`, foreground; upstream defaults to
-  `https://api.anthropic.com`. No `--upstream-proxy`: connect directly and ignore `HTTP_PROXY`/`HTTPS_PROXY`.
-- **Unchanged:** any method and path; request and response bodies byte for byte, still compressed, streamed as they
-  arrive; status and headers kept, repeated ones included. Only `Host` and hop-by-hop headers (RFC 9110 § 7.6.1, plus
-  those `Connection` names) change. A client that disconnects cancels the upstream request. No timeout, retry or size limit
-  of our own. Upstream unreachable: 502 with an Anthropic-shaped error body that says why, without credentials.
-- **Log:** one JSON line per request on stdout: time, method, path without query, request class, status, duration, bytes in
-  and out. Never bodies, other header values or credentials.
-- **HTTP:** `node:http` and `node:https`, the upstream proxy through `https.Agent`'s `proxyEnv` (Node 24.5 or later,
-  stability 1.1, so it stays behind the upstream client). `fetch` is not used: it decompresses replies.
-
-**Facts measured 2026-12-24** (scratch copy): the kernel compiles with TypeScript 6.0.3 once `paths` maps its self-imports
-`acp-kernel` and `acp-kernel/*` to `src/`; its tests pass 1706/1706 in 5 s on plain Node with a `registerHooks` resolver that
-retries a relative `.js` import as `.ts`. `proxyEnv` reached api.anthropic.com through the upstream proxy; a direct
-connection got a 403.
-
-**Steps**
-4. Live acceptance: `npm run test:live`, not part of `npm test`, runs short `claude -p` sessions in a temporary project through
-   `mc serve` on a free port, without the user's settings (`--setting-sources project`, `--settings` for the environment), so
-   billion-context is not involved. It covers streaming, a tool call, a subagent and auto mode, and checks from the log that
-   `main` and `subagent` requests came through with status 200 · two-way · blocked by: 1, 3 · verify: `npm run test:live`,
-   `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:kernel` all exit 0
-
-**Done when.** M0's acceptance criteria hold, and the user has seen **Auto mode server** as `Enabled` in `/status` in one
-interactive session through the proxy, before the merge into `main`.
-
-**Open questions.** None for M0.
-
 ### Deferred
 
 - **For the M1 grill:** how much of billion-context's request-level behavior outside the kernel counts as "the same" for
   success criterion 1 (`src/server/prepare-anthropic.ts` alone is 72 KB), and how to record requests for the replay test
   without credentials or private content in the repo.
+- **For the M2 grill:** a password in `--upstream-proxy` is visible in the process list; the config file should be the place for it.
 - **Import billion-context's existing sessions.** Not asked for; its `index.db` is 1.2 GB. Old sessions would restart
   uncompressed when moved over.
 

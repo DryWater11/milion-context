@@ -2,7 +2,7 @@
 
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
-**Where.** No code yet (**planned**: M0 forwards, M2 adds `mc on` and `mc off`). Facts are from the Claude Code docs
+**Where.** Forwarding: [forwarding.md](forwarding.md). `mc on` and `mc off` are **planned** for M2. Facts are from the Claude Code docs
 (`llm-gateway-protocol`, `env-vars`, `permission-modes`, `plugins-reference`), read on 2026-12-24 with 2.1.354 installed,
 unless marked **unverified**.
 
@@ -51,4 +51,5 @@ Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-too
 
 ## Tests
 
-None yet.
+`npm run test:live`: streaming, a tool, a subagent and auto mode with the installed Claude Code. It does not check
+`safeguard_results`; a one-off probe did on 2026-12-24 (History, P1 step 4).

@@ -34,7 +34,8 @@ No runtime dependencies. Development only, pinned by `package-lock.json`:
 |---|---|---|
 | `npm install` | Installs the development packages | yes, took 3 minutes |
 | `npm ci` | The same, exactly from the lock file; also compiles the kernel (`prepare`) | yes |
-| `node src/cli.ts serve --upstream-proxy http://127.0.0.1:10808` | Runs the proxy on 127.0.0.1:17980 | tests only |
+| `node src/cli.ts serve --upstream-proxy http://127.0.0.1:10808` | Runs the proxy on 127.0.0.1:17980 | yes, by `test:live` on another port |
+| `npm run test:live` | Live test, see [spec_test.md](spec_test.md) | yes |
 | `npm run prepare` | Compiles the kernel alone, after an update | yes |
 | `npm run test:kernel` | The vendored kernel's own tests | yes |
 | `node scripts/update-kernel.ts --tag vX.Y.Z --proxy http://127.0.0.1:10808` | Replaces the kernel copy; about a minute | yes |

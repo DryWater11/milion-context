@@ -40,4 +40,4 @@ opens outbound connections). `mc serve` in `src/cli.ts` runs them.
 
 ## Tests
 
-`tests/proxy.test.ts` and `tests/serve.test.ts`, against local servers only.
+`tests/proxy.test.ts` and `tests/serve.test.ts`, against local servers only; `npm run test:live` with real Claude Code.

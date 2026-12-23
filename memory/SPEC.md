@@ -1,6 +1,6 @@
 # milion-context — Design Specification (Master Index)
 
-**Status:** genesis, before M0 | **Language:** TypeScript, run directly by Node 24 | **Target:** Windows 11, local only
+**Status:** genesis, M0 shipped | **Language:** TypeScript, run directly by Node 24 | **Target:** Windows 11, local only
 
 **Paths:** every file path in this spec and its sub-files is relative to the repo root unless stated otherwise.
 

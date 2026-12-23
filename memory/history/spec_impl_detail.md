@@ -7,6 +7,21 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P1 step 4 · Live acceptance, M0 complete
+
+- **Summary:** Real Claude Code sessions work through `mc serve` and the upstream proxy, auto mode's server review included.
+- **Changes:** `tests/live.ts`, `npm run test:live`; plan P1 removed, milestone M0 marked shipped.
+- **Decisions:** the live test uses the user's login but none of their settings, on Sonnet, and is not part of `npm test`.
+- **Results:** `npm run test:live` passed in all 4 runs (Claude Code 2.1.354, about 20 s each): streaming with a Read call, a subagent, a Bash command in
+  auto mode; every `main` and `subagent` request 200 and complete. typecheck 0 errors; lint 0 findings; tests 26/26; kernel tests
+  1706/1706. A one-off probe of one auto mode session: both `main` requests carried `dangerous-tool-use` and `safeguards`,
+  both replies had `safeguard_results`, and the tool-use IDs came back unchanged.
+- **Issues and follow-ups:** the user ran the interactive check (`/status` with **Auto mode server**, a shell command,
+  Ctrl+C on `mc serve`) and reported that it works. Four pi review rounds, the fourth approved by the user. Fixed: log checks pooled
+  over sessions, tool calls counted without a successful result, a timeout that left processes behind or could kill an
+  unrelated one. Rejected in round 4: requiring a successful Agent result as well (every subagent request must already
+  succeed), and the upstream proxy's password being visible on the command line (kept for M2, see Deferred).
+
 ## 2026-12-24 · P1 step 3 · mc serve
 
 - **Summary:** `mc serve` runs the proxy in the foreground with a one-line-per-request log.
