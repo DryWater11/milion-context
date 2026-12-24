@@ -93,6 +93,30 @@ async function setup(t: TestContext, replies: Reply[]) {
 
 const flat = (body: Body) => JSON.stringify(body.messages);
 
+test('a 400 on a nudged request holds nudges until a success without usage', async t => {
+  const ok: Reply = res => res.end(JSON.stringify({ content: [], stop_reason: 'end_turn' }));
+  const reject: Reply = res => { res.writeHead(400).end('{}'); };
+  // Warm the session to pressure, then reject the first nudged request.
+  const { send, seen } = await setup(t, [ok, ok, reject, ok, ok]);
+  const body = { ...request, stream: false, messages: Array.from({ length: 49 }, (_, i) => ({
+    role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(4500) + i,
+  })) };
+  for (const status of [200, 200, 400, 200, 200]) assert.equal((await send(body)).status, status);
+  assert.deepEqual(seen.map(b => flat(b).includes('ACP marker integrity')), [false, false, true, false, true]);
+});
+
+test('a 400 in a later tool round does not reject the initial nudge', async t => {
+  const ok: Reply = res => res.end(JSON.stringify({ content: [], stop_reason: 'end_turn', usage: { input_tokens: 249_000 } }));
+  const tool: Reply = res => res.end(JSON.stringify({ stop_reason: 'tool_use', usage: { input_tokens: 249_000 },
+    content: [{ type: 'tool_use', id: 'bad', name: 'compress', input: {} }] }));
+  const { send, seen } = await setup(t, [ok, tool, res => res.writeHead(400).end('{}'), ok]);
+  const body = { ...request, stream: false, messages: Array.from({ length: 21 }, (_, i) => ({
+    role: i % 2 ? 'assistant' : 'user', content: 'new words '.repeat(1500) + i,
+  })) };
+  for (const status of [200, 400, 200]) assert.equal((await send(body)).status, status);
+  assert.deepEqual(seen.map(b => flat(b).includes('ACP marker integrity')), [false, true, false, true]);
+});
+
 test('a compress call is answered inside one joined stream', async t => {
   const safeguards = { safeguard_results: [{ tool_use_id: 'toolu_bash', verdict: 'allow' }] };
   const { send, seen, raw: sent, logs } = await setup(t, [
@@ -103,7 +127,7 @@ test('a compress call is answered inside one joined stream', async t => {
   const { frames, raw } = await send();
   assert.deepEqual(sent.map(r => r.encoding), ['identity', 'identity']);
 
-  assert.deepEqual(seen[0]!.tools.map(tool => tool.name), ['Bash', 'compress']);
+  assert.deepEqual(seen[0]!.tools.map(tool => tool.name), ['Bash', 'compress', 'decompress', 'search_context', 'acp_status']);
   assert.deepEqual(seen[0]!.system[0], request.system[0]);
   assert.deepEqual([seen[0]!.safeguards, seen[0]!.future_field], [request.safeguards, request.future_field]);
   assert.ok(flat(seen[0]!).includes('old words'));
@@ -157,6 +181,22 @@ test('a compress call beside a harness call runs without another round', async t
   await send();
   assert.ok(!flat(seen[1]!).includes('old words'));
   assert.equal(logs[0]!.blocks, 1);
+});
+
+test('pending tools return proxy errors without reaching the harness', async t => {
+  const names = ['decompress', 'search_context', 'acp_status'];
+  const { send, seen } = await setup(t, [
+    sse(stream(names.map(name => call(`id_${name}`, name, {})), 'tool_use')),
+    sse(stream([textBlock('Done.')], 'end_turn')),
+  ]);
+  const { raw } = await send();
+  const results = seen[1]!.messages.at(-1)!.content as Json[];
+  for (const [i, name] of names.entries()) {
+    assert.ok(!raw.includes(`id_${name}`));
+    assert.equal(results[i]!.tool_use_id, `id_${name}`);
+    assert.equal(results[i]!.is_error, true);
+    assert.match(String(results[i]!.content), /not available yet/);
+  }
 });
 
 test('a bad compress call goes back to the model as an error', async t => {

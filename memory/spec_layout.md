@@ -11,6 +11,10 @@ renamed.
 | `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
 | `src/claude-code.ts` | Reads Claude Code's headers: which requests are compressed, and the session key | `route`, `uncompressible` | [claude-code.md](arch/claude-code.md) |
 | `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine`, `isOwnTool` | [compression.md](arch/compression.md) |
+| `src/engine/inject.ts` | The prompt, the tool list and the nudges added to a request | `inject`, `createNudge`, `isOwnTool` | [compression.md](arch/compression.md) |
+| `src/engine/budget.ts` | The context size given to the kernel: reported usage or an estimate | `createBudget` | [compression.md](arch/compression.md) |
+| `src/engine/marks.ts` | Keeps cache marks stable and within the limit of 4 | `createMarks` | [compression.md](arch/compression.md) |
+| `src/engine/receipt.ts` | What the model reads after a `compress`; repeat history and breaker | `createReceipts` | [compression.md](arch/compression.md) |
 | `src/loop.ts` | Joins upstream rounds into one reply, streamed or not | `relayStream`, `relayMessage` | [compression.md](arch/compression.md) |
 | `src/settings.ts` | Built-in default limits | `settings` | [compression.md](arch/compression.md) |
 | `src/upstream.ts` | The upstream client, the only module with outbound connections | `createUpstream` | [forwarding.md](arch/forwarding.md) |
@@ -40,6 +44,10 @@ renamed.
 | `tests/serve.test.ts` | Runs `mc serve` as a process: options, taken port, log content, upstream proxy, stopping | — | [forwarding.md](arch/forwarding.md) |
 | `tests/proxy.test.ts` | Forwarding against local servers: bytes, headers, streaming, cancel, errors, upstream proxy | — | [forwarding.md](arch/forwarding.md) |
 | `tests/compress.test.ts` | Folding and joined replies against a scripted fake model | — | [compression.md](arch/compression.md) |
+| `tests/requests.test.ts` | Injected prompt, tools, nudges and preserved fields | — | [compression.md](arch/compression.md) |
+| `tests/budget.test.ts` | Context size: usage, estimates, credit | — | [compression.md](arch/compression.md) |
+| `tests/marks.test.ts` | Cache marks over several turns | — | [compression.md](arch/compression.md) |
+| `tests/receipts.test.ts` | Compress receipts, repeats and the breaker | — | [compression.md](arch/compression.md) |
 | `tests/replay.test.ts` | Compares our requests with billion-context's recorded ones | `pending`, `allowedDifferences` | [spec_test.md](spec_test.md) |
 | `tests/replay-cases.ts` | The invented conversations | `cases` | [spec_test.md](spec_test.md) |
 | `tests/replay-driver.ts` | Plays them as a harness against a proxy and a fake model; shared by the test and the recorder | `driver`, `normalize` | [spec_test.md](spec_test.md) |

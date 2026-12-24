@@ -180,6 +180,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       }
       engaged = { rounds: 0, blocks: turn.blocks() };
       const first = await send(turn.body);
+      turn.response(first.statusCode!);
       if (first.statusCode !== 200) return relay(first);
       if (first.headers['content-encoding'] && first.headers['content-encoding'] !== 'identity') {
         return stop(new Error('upstream encoded a reply although asked not to'));

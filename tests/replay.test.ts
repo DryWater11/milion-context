@@ -26,7 +26,6 @@ function applyAllowances(actual: Body[], expected: Body[]) {
 }
 
 const pending: Record<string, number> = {
-  plain: 3, workflow: 3, nudges: 3, 'compress before marker feedback': 3, 'large-off': 3, 'image-off': 3,
   compress: 4, mixed: 4, failure: 4, decompress: 4, search: 4, status: 4, compaction: 4, 'side-reply': 4,
   subagent: 5, resume: 5, fork: 5,
   large: 6,
@@ -86,9 +85,6 @@ test('replay billion-context 0.1.219', async t => {
     } };
   }, {
     // Only our proxy lacks these continuations. The recorder gets no exceptions.
-    decompress: { turn: 2, step: 4 },
-    search: { turn: 2, step: 4 },
-    status: { turn: 2, step: 4 },
     large: { turn: 2, step: 6 },
   });
   t.after(() => replay.close());

@@ -7,6 +7,21 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P2 step 3 · Matching requests
+
+- **Summary:** Requests carry billion-context's prompt, tools, message references, nudges, cache marks and reasoning handling.
+- **Changes:** `src/engine/host.ts`; new `src/engine/budget.ts`, `src/engine/inject.ts`, `src/engine/marks.ts`, `src/engine/receipt.ts`; `src/proxy.ts`
+  reports the first reply's status to the engine; new `tests/budget.test.ts`, `tests/marks.test.ts`, `tests/receipts.test.ts`,
+  `tests/requests.test.ts`; more cases in `tests/compress.test.ts`; six `todo` removed from `tests/replay.test.ts`. Built by pi.
+- **Decisions:** ours: automatic cache marks count the marks on `system`, tools and raw blocks, which billion-context does not; unknown
+  block and message fields are kept through a fold. Left out because Claude Code cannot reach them here: anonymous
+  sessions, rebuild anchors, overflow arming, native-compaction escalation, external summaries.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 81/81 and 12 `todo`; kernel tests 1706/1706; live compress test in auto mode passes.
+- **Issues and follow-ups:** three pi review rounds found 6, 4 and 2 problems the replay cases do not cover, all fixed: more than 4 cache marks,
+  folds that do not shrink, stale token counts, no-ops counted as failures, dead ranges offered again, thin failure receipts, in-place refolds not
+  seen as progress, an estimate without the injected text, and nudges marked as shown but never received. The run stopped at the
+  review limit; the user approved the last fixes and one extra review of them. Removing failed rounds comes in step 4.
+
 ## 2026-12-24 · P2 step 2 · Replay test
 
 - **Summary:** What billion-context 0.1.219 sends for invented conversations is recorded, and our requests are compared with it.

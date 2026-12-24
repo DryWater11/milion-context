@@ -6,6 +6,12 @@
 
 ## History
 
+**2026-12-24 · P2 step 3 · Matching requests**
+- Prompt, tool list, message references, nudges, token counts, cache marks and reasoning now match billion-context's requests.
+- Six more replay cases pass; the remaining 12 are `todo` for steps 4–6. One new accepted difference: cache marks never exceed 4.
+- `decompress`, `search_context` and `acp_status` are offered but answer "not available yet" until step 4.
+- Tests 81/81 plus 12 todo, kernel tests 1706/1706, typecheck and lint clean; the live compress test passes.
+
 **2026-12-24 · P2 step 2 · Replay test**
 - `tests/replay.test.ts` compares our requests with those recorded from billion-context 0.1.219 for 17 invented conversations.
 - All 18 comparisons still differ and are `todo` with the step that must fix each; re-recording changes nothing.
@@ -93,6 +99,7 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 | Optional features that are off with the user's settings | Not built, except large-result storage and image shrinking |
 | Offers `acp_cache`, a report on prompt-cache hits | Not built |
 | Offers `acp_read_original_image` even when `jimp` is missing and nothing can be shrunk | Offered only with image shrinking on |
+| Its automatic cache marks ignore the client's `system` marks and can exceed the API's limit of 4 | Counts every mark and stays within 4 |
 
 **Facts, 2026-12-24.** Source: tag v0.1.219 of `github.com/ranxianglei/billion-context`.
 - Request side: `src/server/prepare-anthropic.ts`. Loop: `src/loop/core.ts`, `src/loop/adapter-anthropic.ts`. Tools: `applyRanges` in `src/stream.ts`,
@@ -105,9 +112,7 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 - Claude Code puts `system` messages inside `messages` and moves its `cache_control` marks each turn.
 
 **Steps**
-3. Matching requests: prompts, message references, nudges, token counts, cache marks, reasoning · two-way · blocked by: none · verify:
-   `node --test tests/replay.test.ts` exits 0 with no `todo` for step 3
-4. `decompress`, `search_context`, `acp_status` and the visible markers · two-way · blocked by: 3 · verify: `node --test tests/replay.test.ts tests/tools.test.ts`
+4. `decompress`, `search_context`, `acp_status` and the visible markers · two-way · blocked by: none · verify: `node --test tests/replay.test.ts tests/tools.test.ts`
    exits 0 with no `todo` for step 4
 5. Session folders: atomic saving, resume, fork, subagents, `/compact`, stop on failure; a lint rule for the data directory seam ·
    folder layout one-way · blocked by: 4 · verify: `node --test tests/sessions.test.ts tests/replay.test.ts && npm run lint` exits 0, covering a proxy

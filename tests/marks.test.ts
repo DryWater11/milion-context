@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createMarks, finish } from '../src/engine/marks.ts';
+
+const ephemeral = { type: 'ephemeral' };
+const marked = { type: 'text' as const, text: 'system', cache_control: ephemeral };
+const original = { messages: [], system: 'prompt' };
+const live = (...ids: string[]) => ids.map(id => ({ id, role: 'user' as const, contentType: 'text' as const }));
+const controls = (...ids: string[]) => new Map(ids.map(id => [id, ephemeral]));
+
+test('the first message gets a mark; three stable pins stay until folded, independent of later rounds', () => {
+  const mark = createMarks();
+  const first = mark(original, live('a'), controls(), 'injected');
+  assert.deepEqual(first.system, [{ ...marked, text: 'injected' }]);
+  assert.deepEqual(mark(original, live('a', 'b'), controls()).cacheControls, controls('a', 'b'));
+  mark(original, live('a', 'b', 'c'), controls());
+  assert.deepEqual(mark(original, live('a', 'b', 'c', 'd'), controls()).cacheControls, controls('a', 'b', 'c'));
+  assert.deepEqual(mark(original, live('a', 'c', 'd'), controls()).cacheControls, controls('a', 'c', 'd'));
+  assert.deepEqual(mark(original, [], controls()).cacheControls, controls());
+  assert.deepEqual(first.cacheControls, controls('a'));
+});
+
+test('automatic pins retire newest first as system marks consume the four available slots', () => {
+  const mark = createMarks();
+  const pins = (n: number, ...ids: string[]) => mark(original, live(...ids), controls(), Array(n).fill(marked)).cacheControls;
+  pins(1, 'a');
+  pins(1, 'a', 'b');
+  pins(1, 'a', 'b', 'c');
+  assert.deepEqual(pins(2, 'a', 'b', 'c', 'd'), controls('a', 'b'));
+  assert.deepEqual(pins(1, 'a', 'b', 'c', 'd'), controls('a', 'b', 'd'));
+  assert.deepEqual(pins(4, 'a', 'b', 'c', 'd'), controls());
+});
+
+test('system marks alone do not suppress automatic message marks; tool marks do', () => {
+  const mark = createMarks();
+  const system = [marked, { type: 'text' as const, text: 'added' }];
+  assert.deepEqual(mark({ ...original, system }, live('a'), controls()), { system, cacheControls: controls('a') });
+  assert.deepEqual(mark({ ...original, tools: [marked] }, live('a'), controls()), {
+    system: 'prompt', cacheControls: controls(),
+  });
+  const injected = [{ type: 'text' as const, text: 'system' }];
+  assert.deepEqual(mark(original, [], controls(), injected).system, [marked]);
+  assert.equal('cache_control' in injected[0]!, false);
+});
+
+test('moving client marks displace newest pins first, counting every system and tool mark', () => {
+  const mark = createMarks();
+  const messages = live('a', 'b', 'c', 'd', 'e');
+  mark(original, messages, controls('a', 'b'));
+  mark(original, messages, controls('c', 'd'));
+  const result = mark({ ...original, system: [marked], tools: [marked] }, messages, controls('e'));
+  assert.deepEqual(result, { system: [marked], cacheControls: controls('e', 'a') });
+  assert.deepEqual(mark(original, messages, controls('d')).cacheControls, controls('d', 'a', 'e'));
+  const full = { ...original, system: [marked, marked], tools: [marked, marked] };
+  assert.deepEqual(mark(full, messages, controls('b', 'c')).cacheControls, controls('b', 'c'));
+});
+
+test('current values override but do not replace first-seen controls; folded pins retire', () => {
+  const mark = createMarks();
+  const hour = new Map([['a', { ...ephemeral, ttl: '1h' }]]);
+  mark(original, live('a'), hour);
+  assert.deepEqual(mark(original, live('a'), controls('a')).cacheControls, controls('a'));
+  const tools = { ...original, tools: [marked] };
+  assert.deepEqual(mark(tools, live('a'), controls()).cacheControls, hour);
+  mark(tools, live('b'), controls());
+  assert.deepEqual(mark(tools, live('a', 'b'), controls()).cacheControls, controls());
+});
+
+const user = { role: 'user' as const, content: 'question' };
+const assistant = { role: 'assistant' as const, content: 'answer' };
+const directive = { role: 'system' as const, content: [], output_config: { effort: 'high' } };
+
+test('only a newly exposed assistant tail gets a continuation, before trailing system directives', () => {
+  const body = { messages: [assistant, directive], safeguards: { enabled: true } };
+  assert.deepEqual(finish(body, body.messages), body);
+  assert.deepEqual(finish(body, [assistant, user, directive]), { ...body, messages: [
+    assistant, { role: 'user', content: '[bili] Earlier context was compressed above. Continue the task.' }, directive,
+  ] });
+  const nudged = { messages: [assistant, user, directive] };
+  assert.deepEqual(finish(nudged), nudged);
+});
+
+test('only adjacent empty directives collapse, last wins, then illegal system positions heal', () => {
+  const early = { ...directive, content: '', output_config: { effort: 'low' } };
+  const text = { ...directive, content: 'keep' };
+  const messages = [user, early, early, directive, text, early, assistant, text, user];
+  assert.deepEqual(finish({ messages }).messages, [
+    user, directive, text, early, assistant, { role: 'user', content: 'keep' }, user,
+  ]);
+});
