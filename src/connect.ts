@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { createConfig, object, parseObject, projectRoot, writeTarget } from './config.ts';
+import { createConfig, object, parseObject, projectRoot, readProblem, writeTarget } from './config.ts';
 import { atomic, hash } from './store.ts';
 
-const hook = { hooks: [{ type: 'command', command: process.execPath, args: [join(import.meta.dirname, 'cli.ts'), 'start'], timeout: 30 }] };
+const cliPath = join(import.meta.dirname, 'cli.ts');
+const hook = { hooks: [{ type: 'command', command: process.execPath, args: [cliPath, 'start'], timeout: 30 }] };
 const reload = 'Open sessions update when Claude Code reloads settings; restarting them is safest.';
 
 interface Connection {
@@ -29,12 +30,15 @@ function destination(path: string): string {
   return join(destination(dirname(path)), basename(path));
 }
 
+function localSettings() {
+  return join(projectRoot(process.cwd()), '.claude', 'settings.local.json');
+}
+
 function location(global: boolean) {
   const user = join(homedir(), '.claude');
   if (global) return resolve(process.env.CLAUDE_CONFIG_DIR || user, 'settings.json');
-  const root = projectRoot(process.cwd());
-  const dir = join(root, '.claude');
-  const path = join(dir, 'settings.local.json');
+  const path = localSettings();
+  const dir = dirname(path);
   const personal = destination(user);
   if (!relative(destination(dir), personal) || !relative(dirname(destination(path)), personal)) {
     throw new Error(`${path}: personal Claude Code directory; use --global`);
@@ -83,12 +87,12 @@ function shown(key: string, value: unknown) {
   return /[@?#]/.test(value) ? '[hidden]' : JSON.stringify(value);
 }
 
+const flags = { CLAUDE_CODE_GATEWAY_HINT_HEADERS: '1', DISABLE_AUTO_COMPACT: '1' };
+const address = (port: number) => `http://127.0.0.1:${port}`;
+
 function enable(path: string, data: Record<string, unknown>, record: Connection) {
   const { port } = createConfig().global();
-  const wanted = {
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
-    CLAUDE_CODE_GATEWAY_HINT_HEADERS: '1', DISABLE_AUTO_COMPACT: '1',
-  };
+  const wanted = { ANTHROPIC_BASE_URL: address(port), ...flags };
   if (data.env === undefined) data.env = {};
   if (!object(data.env)) throw new Error(`${path}: env: expected an object`);
   if (data.hooks === undefined) data.hooks = {};
@@ -148,10 +152,147 @@ async function warnIfTracked(path: string) {
   }
 }
 
+function startHooks(starts: unknown[], paths: Set<string>) {
+  const hooks = [];
+  for (const group of starts) {
+    if (!object(group) || !Array.isArray(group.hooks)) continue;
+    for (const entry of group.hooks) {
+      if (!object(entry) || entry.type !== 'command' || !Array.isArray(entry.args)) continue;
+      const [cli, action] = entry.args as unknown[];
+      if (typeof cli !== 'string' || !paths.has(cli) || action !== 'start' || entry.args.length !== 2) continue;
+      hooks.push({ node: entry.command, cli, group });
+    }
+  }
+  return hooks;
+}
+
+export function connectionStatus(port: number | undefined, problems: string[]) {
+  const global = location(true);
+  const env: Record<string, unknown> = {};
+  let shared: string | undefined = join(process.cwd(), '.claude', 'settings.json');
+  const starts = new Map<string, unknown[]>();
+  const paths = new Set([cliPath]);
+  const sources = new Map<string, string>();
+  let projectRecord: Connection | undefined, globalRecord: Connection | undefined;
+  let local: string | undefined;
+
+  function inspect(path: string, scope: 'global' | 'shared' | 'local') {
+    let bytes, data: Record<string, unknown> = {};
+    try {
+      if (lstatSync(path, { throwIfNoEntry: false })) {
+        bytes = readFileSync(path);
+        data = parseObject(path, bytes).data;
+      }
+      if (object(data.env)) {
+        for (const key of ['ANTHROPIC_BASE_URL', ...Object.keys(flags)]) {
+          if (!Object.hasOwn(data.env, key)) continue;
+          sources.set(key, path);
+          env[key] = data.env[key];
+        }
+      } else if (data.env !== undefined) throw new Error(`${path}: env: expected an object`);
+      const hooks = data.hooks;
+      if (hooks !== undefined && !object(hooks)) throw new Error(`${path}: hooks: expected an object`);
+      if (hooks?.SessionStart !== undefined) {
+        if (!Array.isArray(hooks.SessionStart)) throw new Error(`${path}: hooks.SessionStart: expected an array`);
+        starts.set(path, hooks.SessionStart);
+      }
+    } catch (error) {
+      problems.push(readProblem(path, error));
+    }
+    if (scope === 'shared') return;
+    let file = path;
+    try {
+      const target = destination(path);
+      file = recordPath(target);
+      // Resolve interrupted writes in memory only, even when load suggests finalizing.
+      const { saved } = load(file, target, bytes ? hash(bytes) : null, data);
+      const previous = saved?.hook?.hooks[0]?.args[0];
+      if (previous) paths.add(previous);
+      if (scope === 'global') globalRecord = saved;
+      else projectRecord = saved;
+    } catch (error) {
+      problems.push(readProblem(file, error));
+    }
+  }
+
+  inspect(global, 'global');
+  try {
+    if (!relative(destination(global), destination(shared))) shared = undefined;
+  } catch { /* Inspect independently when a path cannot be resolved. */ }
+  if (shared) inspect(shared, 'shared');
+  try {
+    local = localSettings();
+    inspect(local, 'local');
+  } catch (error) { problems.push(readProblem(process.cwd(), error)); }
+
+  const source = sources.get('ANTHROPIC_BASE_URL');
+  const base = env.ANTHROPIC_BASE_URL;
+  const connected = port !== undefined && (base === address(port) || base === `${address(port)}/`);
+  if (connected) {
+    const target = source === global && !projectRecord ? global : local;
+    let trailingSlash = base !== address(port);
+    function command(file = target) {
+      const name = file === global ? 'mc on --global' : 'mc on';
+      if (trailingSlash && file === source) {
+        problems.push(`Remove the trailing slash from ANTHROPIC_BASE_URL in ${source} before running ${name}.`);
+        trailingSlash = false;
+      }
+      return name;
+    }
+    for (const [key, value] of Object.entries(flags)) {
+      if (env[key] === value) continue;
+      const file = sources.get(key);
+      if (!file) problems.push(`Missing ${key}; run ${command()} again.`);
+      else if (file === local || file === target) {
+        problems.push(`Set ${key} in ${file} to "1" or remove it before running ${command(file)}.`);
+      } else {
+        problems.push(`${key} is inherited from ${file}; run ${command(local)} to override it for this project.`);
+      }
+    }
+    const hooks = [...starts].flatMap(([file, groups]) => {
+      const record = file === global ? globalRecord : file === local ? projectRecord : undefined;
+      // enable replaces only the first matching group in its own file.
+      const owned = groups.find(group => isDeepStrictEqual(group, record?.hook));
+      return startHooks(groups, paths).map(hook => ({ ...hook, file, owned: hook.group === owned }));
+    });
+    const broken = hooks.filter(({ node, cli }) => typeof node !== 'string' || !existsSync(node) || !existsSync(cli));
+    if (!hooks.length) problems.push(`Missing SessionStart hook for cli.ts; run ${command()} again.`);
+    for (const { file, owned } of broken) {
+      let repair = 'remove it from that file';
+      if (owned) repair = `run ${command(file)} again`;
+      else if (broken.length === hooks.length) {
+        repair += ` and run ${command(file === global && source === global ? global : local)}`;
+      }
+      problems.push(`SessionStart hook in ${file} cannot find Node or cli.ts; ${repair}.`);
+    }
+  } else if (port !== undefined && (projectRecord || globalRecord)) {
+    const command = projectRecord ? 'mc on' : 'mc on --global';
+    const record = projectRecord ?? globalRecord;
+    const target = projectRecord ? local : global;
+    if (shared && source === shared && globalRecord) {
+      problems.push(`${shared} overrides the global connection. Run mc on to connect this project without changing that file.`);
+    } else if (!source || (projectRecord && source !== target)) {
+      problems.push(`Missing ANTHROPIC_BASE_URL in ${target}; run ${command} again.`);
+    } else if (source === target && record?.env?.ANTHROPIC_BASE_URL === base) {
+      problems.push(`Proxy port changed to ${port}; run ${command} again.`);
+    } else {
+      problems.push(`Remove ANTHROPIC_BASE_URL from ${source} before running ${command}.`);
+    }
+  }
+  if (connected) return { connected, text: `yes (${source})` };
+  if (!source) return { connected, text: 'no (no base URL is set)' };
+  const state = port === undefined ? 'unknown' : 'no';
+  return { connected, text: `${state} (${source} sends traffic to ${shown('ANTHROPIC_BASE_URL', base)})` };
+}
+
+function recordPath(target: string) {
+  return join(homedir(), '.local', 'share', 'milion-context', 'connections', `${hash(target)}.json`);
+}
+
 export async function connect(action: 'on' | 'off', global: boolean) {
   const path = location(global);
   const target = destination(path);
-  const file = join(homedir(), '.local', 'share', 'milion-context', 'connections', `${hash(target)}.json`);
+  const file = recordPath(target);
   if (action === 'off' && !existsSync(file)) {
     console.log(`${path}: not connected through mc on.`);
     return;

@@ -7,6 +7,15 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P3 step 4 · mc status
+
+- **Summary:** One command tells whether Claude Code here goes through the proxy, and what to do if not.
+- **Changes:** new `src/status.ts`, `tests/status.test.ts`; `src/connect.ts` (`connectionStatus`), `src/config.ts` (`inspect`), `src/lifetime.ts` (a foreign port is its own error), `src/cli.ts`
+  (`status`); [claude-code.md](../arch/claude-code.md). Built by pi.
+- **Decisions:** a broken global config leaves the port unknown instead of guessing the default. Error messages name file and key, never the value. A start hook to which someone added a matcher by hand counts as ours.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 291/293, 0 failures, 2 skipped; kernel tests 1706/1706. Three review rounds; both findings of the last were rejected.
+- **Issues and follow-ups:** `mc status` does not notice Claude Code's `disableAllHooks`, with which the proxy does not start by itself. The live tests were not run.
+
 ## 2026-12-24 · P3 step 3 · Settings editor
 
 - **Summary:** One command connects Claude Code to the proxy, and the same tool disconnects it without a trace in the settings file.

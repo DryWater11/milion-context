@@ -110,6 +110,15 @@ export function writeTarget(path: string) {
   return lstatSync(path, { throwIfNoEntry: false }) ? realpathSync(path) : path;
 }
 
+export function readProblem(path: string, error: unknown) {
+  if (object(error) && typeof error.code === 'string') {
+    return `${typeof error.path === 'string' ? error.path : path}: ${error.code}`;
+  }
+  // Only our validation errors carry the file prefix. Never quote a raw parser error.
+  if (error instanceof Error && error.message.startsWith(`${path}: `)) return error.message;
+  return `${path}: cannot read file`;
+}
+
 export function parseObject(path: string, bytes: Buffer) {
   let raw: string;
   try { raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
@@ -192,6 +201,23 @@ export function createConfig(home = homedir()) {
   }
   return {
     global: () => effective().settings,
+    inspect(cwd: string, problems: string[]) {
+      const files: string[] = [];
+      function inspectFile(global: boolean) {
+        let path = global ? globalPath : join(cwd, projectName);
+        try {
+          if (!global) path = projectFile(cwd);
+          if (!lstatSync(path, { throwIfNoEntry: false })) return {};
+          files.push(path);
+          return validate(path, read(path), global);
+        } catch (error) {
+          problems.push(readProblem(path, error));
+        }
+      }
+      const global = inspectFile(true);
+      inspectFile(false);
+      return { files, port: global && (global.port ?? defaults.port) };
+    },
     resolve: (cwd: string, model: string) => effective(cwd, model).settings,
     show(cwd: string, model?: string) {
       const { settings, sources, rules } = effective(cwd, model);

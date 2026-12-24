@@ -2,7 +2,7 @@
 
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
-**Where.** Forwarding: [forwarding.md](forwarding.md). `mc on` and `mc off`: `src/connect.ts`. Facts are from the Claude Code docs
+**Where.** Forwarding: [forwarding.md](forwarding.md). `mc on` and `mc off`: `src/connect.ts`; `mc status`: `src/status.ts`. Facts are from the Claude Code docs
 (`llm-gateway-protocol`, `env-vars`, `permission-modes`, `plugins-reference`), read on 2026-12-24 with 2.1.354 installed,
 unless marked **unverified**.
 
@@ -31,6 +31,14 @@ A plugin cannot do this alone: the documented plugin manifest has no field that 
   file, marked pending with the hash of the file as it was, and finalized after. A pending record is resolved against the file as it is now.
 - `mc off` restores the original bytes, or deletes a file `mc on` created, if nothing changed since; otherwise it removes only our unchanged entries and says which it left. It does not stop the proxy.
 - Running `mc on` again updates the port and the hook and keeps the first original.
+
+### Status
+
+- `mc status` only reads: it never starts, stops, repairs or finalizes anything. Exit code 0 without problems, 1 with. Not being connected is not a problem.
+- It merges the settings as Claude Code does: the user's file, `.claude/settings.json` in the current directory itself, then `.claude/settings.local.json` at the git root. Hooks of all files add up.
+  Managed and command-line settings are not read. In the home folder the second file is the user's own and counts once.
+- Its advice must work when followed: `mc on` refuses a key with another value, a broken hook is repaired in its own file, and a shared project file is never to be edited for us.
+- Files and key names are shown; values are not, except protocol, host and port of a base URL.
 
 ### Which requests are compressed
 
@@ -62,13 +70,12 @@ Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-too
 - **Whether `DISABLE_AUTO_COMPACT` is needed is unverified.** billion-context sets it so that Claude Code's own
   compaction does not compete with the model's.
 - **That a `SessionStart` hook finishes before the first model request is unverified.** billion-context relies on it.
-
 - **A write can fail between the record and the settings file, or right after it.** Then the record and the file disagree; dropping the record there once left the proxy's URL in the settings for good.
 - **Large numbers and duplicate keys** in a settings file do not survive an edit, because the file goes through `JSON.parse`; only the exact restore keeps them.
 
 ## Tests
 
-`tests/connect.test.ts`: the real CLI over settings files in a temporary home, with writes that fail on purpose.
+`tests/connect.test.ts`: the real CLI over settings files in a temporary home, with writes that fail on purpose. `tests/status.test.ts`: the report, and that following its advice leaves none.
 
 `npm run test:live`: streaming, a tool, a subagent, auto mode, a compression, and a restart with `claude --resume`, with the installed Claude Code. It checks that the
 `safeguard_results` for a tool call arrive on a joined reply.

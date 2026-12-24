@@ -8,7 +8,7 @@ stay true, the bugs that must not come back, and the tests.
 
 | Topic | Read when the work touches | Covers |
 |---|---|---|
-| [claude-code.md](claude-code.md) | how Claude Code reaches the proxy, its settings keys, which requests are compressed, auto mode, subagents | `ANTHROPIC_BASE_URL`, hint headers, request classes, `mc on` and `mc off`, the start hook |
+| [claude-code.md](claude-code.md) | how Claude Code reaches the proxy, its settings keys, which requests are compressed, auto mode, subagents | `ANTHROPIC_BASE_URL`, hint headers, request classes, `mc on`, `mc off` and `mc status`, the start hook |
 | [forwarding.md](forwarding.md) | the proxy server, the upstream client, headers, streaming, cancelling, the upstream proxy | what is forwarded unchanged and what is not, error replies, socket leaks |
 | [compression.md](compression.md) | the engine host, the kernel, our tools and prompt, the loop that joins rounds, session state | folding per request, rounds, the joined stream, what survives |
 | [config.md](config.md) | settings and their defaults, the config files, `mc config`, how a request finds its project | precedence, the project search, broken files |

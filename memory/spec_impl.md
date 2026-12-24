@@ -6,6 +6,11 @@
 
 ## History
 
+**2026-12-24 · P3 step 4 · mc status**
+- Shows whether Claude Code in the current folder goes through the proxy, which settings file decides it, the proxy's state, the config files, and problems with advice.
+- It only reads. On the user's real setup it reports, correctly, that billion-context is connected instead.
+- Tests 291/293 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
+
 **2026-12-24 · P3 step 3 · Settings editor**
 - `mc on` connects a project or, with `--global`, every project; `mc off` restores the settings file byte for byte, or removes only our entries if it was edited since.
 - The start hook runs without a shell. An interrupted `mc on` can be undone.
@@ -61,12 +66,6 @@
 - Six more replay cases pass; the remaining 12 are `todo` for steps 4–6. One new accepted difference: cache marks never exceed 4.
 - `decompress`, `search_context` and `acp_status` are offered but answer "not available yet" until step 4.
 - Tests 81/81 plus 12 todo, kernel tests 1706/1706, typecheck and lint clean; the live compress test passes.
-
-**2026-12-24 · P2 step 2 · Replay test**
-- `tests/replay.test.ts` compares our requests with those recorded from billion-context 0.1.219 for 17 invented conversations.
-- All 18 comparisons still differ and are `todo` with the step that must fix each; re-recording changes nothing.
-- It showed that large-result storage and image shrinking are off on the user's machine. The user decided: build both, off by default; no `acp_cache`.
-- Tests 41/41 plus 18 todo, kernel tests 1706/1706, typecheck and lint clean.
 
 ## Plans
 
@@ -131,11 +130,10 @@ billion-context's sessions, changing Claude Code's own `cleanupPeriodDays`.
 - Claude Code excludes `settings.local.json` from git only when it writes the file itself. `mc on` warns when git does not ignore the file.
 
 **Steps**
-4. `mc status` · two-way · blocked by: none · verify: `node --test tests/status.test.ts` exits 0
 5. Session list, delete and expiry; a test searches the whole data folder, logs included, for the full session ID after a delete · two-way · blocked by: none ·
    verify: `node --test tests/session-commands.test.ts tests/sessions.test.ts` exits 0
 6. Live acceptance in a temporary project: `mc on`, the start hook brings the proxy up before the first model request, a project value is in effect, `mc off`
-   leaves the settings file byte-identical · two-way · blocked by: 4, 5 · verify: `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 npm run test:live`,
+   leaves the settings file byte-identical · two-way · blocked by: 5 · verify: `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 npm run test:live`,
    `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:kernel` all exit 0
 7. One-week trial, by the user, after `/impl` has finished steps 1–6: put `mc` on the PATH (`npm link`), set `upstreamProxy`, remove billion-context
    with its own command, run `mc on` where wanted · two-way · blocked by: 6 · verify: the user confirms a week without billion-context and without

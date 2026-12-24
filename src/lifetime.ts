@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const agent = new Agent({ proxyEnv: {} });
-const busy = (port: number) => new Error(`Port ${port} is in use by another program`);
+export class PortBusy extends Error {}
+const busy = (port: number) => new PortBusy(`Port ${port} is in use by another program`);
 
 type Reply = { status: number; body: Record<string, unknown> };
 

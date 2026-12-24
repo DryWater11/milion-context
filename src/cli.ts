@@ -6,9 +6,10 @@ import { connect } from './connect.ts';
 import { start, stop } from './lifetime.ts';
 import { createLogs } from './logs.ts';
 import { createProxy } from './proxy.ts';
+import { reportStatus } from './status.ts';
 import { createUpstream, type Upstream } from './upstream.ts';
 
-const usage = 'usage: mc --version | mc (on | off) [--global] | mc start | mc stop [--force] | mc serve [--port n] [--upstream url] [--upstream-proxy url] | mc config ...';
+const usage = 'usage: mc --version | mc (on | off) [--global] | mc status | mc start | mc stop [--force] | mc serve [--port n] [--upstream url] [--upstream-proxy url] | mc config ...';
 const configUsage = 'usage: mc config [--model id] | mc config (set key value | unset key) [--global] [--model key]';
 
 function usageError(message: string) {
@@ -98,6 +99,8 @@ const [command, ...args] = process.argv.slice(2);
 try {
   if (command === '--version' && !args.length) {
     console.log(manifest.version);
+  } else if (command === 'status' && !args.length) {
+    process.exitCode = await reportStatus();
   } else if (command === 'start' && !args.length) {
     await start(createConfig().global().port);
   } else if (command === 'stop' && (!args.length || (args.length === 1 && args[0] === '--force'))) {
