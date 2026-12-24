@@ -34,6 +34,14 @@ _Avoid_: fold, chunk
 A note added to a request that asks the model to compress.
 _Avoid_: reminder, hint
 
+**Marker**:
+A line the **proxy** writes into a reply to show the user what was compressed or restored.
+_Avoid_: receipt, notice
+
+**Large result**:
+A tool result stored beside its **session** and replaced in requests by an excerpt.
+_Avoid_: CCR, spill
+
 ## Requests and settings
 
 **Auxiliary request**:

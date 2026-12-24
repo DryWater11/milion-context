@@ -1,6 +1,6 @@
 # milion-context — Implementation Status
 
-**Status:** genesis; milestone M0 is shipped; M1 is next and has no plan yet. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
+**Status:** genesis; milestone M0 is shipped; M1 is planned as P2. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
 
 **Rules:** `/bookkeep` holds the record rules (plans, the 10-entry History, the detail file).
 
@@ -37,11 +37,93 @@
 
 ## Plans
 
+### P2 — M1 Compression in Claude Code
+
+**Goal.** The model compresses, restores and searches its own history in Claude Code through `mc serve`, sends upstream what
+billion-context 0.1.219 would send, and keeps its state across `claude --resume`.
+
+**Scope.** Milestone M1 in [roadmap.md](roadmap.md), with its acceptance criteria. Out of scope: `mc on`, config files, session
+list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions get their settings by hand.
+
+**Decisions** (user, 2026-12-24)
+- **"The same"** means what billion-context 0.1.219 does for Claude Code in proxy mode with the user's settings. Every
+  difference is on the list below; a new one needs the user's approval.
+- **Host code** is our own and small. Logic is ported function by function where the output must match, with credit.
+- **Settings** are built-in defaults in one module: context limit 256000, maximum 85%, emergency 97%, nudge growth 60000 tokens;
+  everything else as billion-context's defaults.
+- **Loop:** the proxy runs calls to its own tools. A reply with only such calls is continued upstream, at most 10 rounds; a reply
+  that also calls a harness tool goes back to the harness. Wrong tool input is returned to the model as an error.
+- **Visible markers** (`[ACP] Compressed …`) are written into the reply and stripped from later requests.
+- **Large tool results** (about 4000 tokens or more) are stored and replaced by an excerpt, with `acp_retrieve`. **Images** are shrunk to
+  1600 px, with `acp_read_original_image`, using `jimp` 1.6.1, the first runtime dependency.
+- **Request classes:** `main`, `subagent` and `workflow` are compressed; `auxiliary` is forwarded unchanged. Without a class label:
+  forward unchanged and warn on stderr, never guess.
+- **Session folder:** `~/.local/share/milion-context/sessions/<project>/<session-id>/` with `state.json`, `meta.json` (project, dates, model),
+  the stored large results, and one subfolder per subagent, which has its own state. Deleting the folder removes everything.
+- **Resume** loads the state. A fork (`--fork-session`) copies the original's state when its history matches; then they are independent.
+- **Claude Code's compaction:** `DISABLE_AUTO_COMPACT=1` is set by hand in M1 and by `mc on` in M2. After a manual `/compact`, blocks
+  whose messages are gone are dropped.
+- **Our own failure stops the request:** an unreadable state file or a crash in compression returns an Anthropic-shaped error of a kind
+  Claude Code does not retry (400; checked live). It names the failure, the session folder and the way out: retry, or delete the folder.
+  Nothing goes upstream, the state file is not touched, and other sessions and auxiliary requests keep working. If the reply
+  has already started, the error is sent as a stream error event.
+
+**Accepted differences from billion-context**
+
+| billion-context 0.1.219 | milion-context |
+|---|---|
+| Answers Claude Code's client-side auto mode checks itself with "allow" | Forwards them unchanged |
+| Makes its own summary calls when a request exceeds the model's window | Forwards it; the user sees the API's error |
+| Recognizes side requests by their text | Uses the request class label only |
+| Forwards the request unchanged when compression fails | Stops it with an error |
+| Other harnesses, API formats and the MCP/plugin mode | Not built |
+| One database for all sessions | One folder per session |
+| Optional features that are off with the user's settings | Not built |
+
+**Facts, 2026-12-24.** Source: tag v0.1.219 of `github.com/ranxianglei/billion-context`.
+- Request side: `src/server/prepare-anthropic.ts`. Loop: `src/loop/core.ts`, `src/loop/adapter-anthropic.ts`. Tools: `applyRanges` in `src/stream.ts`,
+  `src/decompress-shared.ts`, `src/acp-status.ts`. Images: `src/image-rescale.ts`.
+- billion-context cannot compress Threads requests or a system prompt with `cache_control.scope: "global"`. A structure-only probe of
+  Claude Code 2.1.354 (two `claude -p` Sonnet sessions, 10 requests, with a subagent and auto mode) saw neither. Interactive mode, Opus and long
+  sessions were not probed. A request of either kind is forwarded unchanged with a warning.
+- Claude Code puts `system` messages inside `messages` and moves its `cache_control` marks each turn.
+
+**Steps**
+1. Compress, end to end, state in memory: the engine host in `src/engine/`, the Claude Code adapter, the `compress` tool, and the loop
+   joining rounds into one streamed reply. `safeguards`, `safeguard_results`, tool-use IDs and signed thinking survive. If this cannot work with
+   streaming and auto mode, stop: [ADR 0002](adr/0002-compression-tools-inside-the-proxy.md) is reopened · two-way · blocked by: none ·
+   verify: `node --test tests/compress.test.ts && npm run lint && MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 node --test --test-name-pattern=compress tests/live.ts`
+   exits 0; the live test is in auto mode and checks for `safeguard_results`
+2. Replay test: a script runs invented conversations through the installed billion-context 0.1.219 against a local fake model, with its
+   own port, config and data directory, never the user's, and saves what it sends in `tests/fixtures/replay/`. `tests/replay.test.ts` runs the same
+   conversations through our proxy and compares the JSON after normalizing IDs and times. Allowed differences are a named list in the
+   test; cases waiting for a later step are marked `todo` with its number · fixture format one-way · blocked by: 1 · verify:
+   `node --test tests/replay.test.ts` exits 0, and a second run of the script leaves `git status --short tests/fixtures/replay` unchanged
+3. Matching requests: prompts, message references, nudges, token counts, cache marks, reasoning · two-way · blocked by: 2 · verify:
+   `node --test tests/replay.test.ts` exits 0 with no `todo` for step 3
+4. `decompress`, `search_context`, `acp_status` and the visible markers · two-way · blocked by: 3 · verify: `node --test tests/replay.test.ts tests/tools.test.ts`
+   exits 0 with no `todo` for step 4
+5. Session folders: atomic saving, resume, fork, subagents, `/compact`, stop on failure; a lint rule for the data directory seam ·
+   folder layout one-way · blocked by: 4 · verify: `node --test tests/sessions.test.ts tests/replay.test.ts && npm run lint` exits 0, covering a proxy
+   restart, a damaged `state.json` left byte-identical with nothing sent upstream, and a session ID found nowhere after its folder is deleted
+6. Large-result storage and `acp_retrieve` · two-way · blocked by: 5 · verify: `node --test tests/replay.test.ts tests/large-results.test.ts` exits 0 with
+   no `todo` for step 6
+7. Image shrinking and `acp_read_original_image` · two-way · blocked by: 5 · verify: `node --test tests/replay.test.ts tests/images.test.ts` exits 0 with no
+   `todo` left
+8. Live acceptance: in one real session the model compresses, decompresses and searches; the proxy restarts; after `claude --resume` the
+   compressed history is still in effect; a damaged state file shows its error once, without retries · two-way · blocked by: 6, 7 · verify:
+   `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 npm run test:live`, `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:kernel` all exit 0
+
+**Done when.** M1's acceptance criteria hold, no replay case is `todo`, and every allowed difference is in the table above.
+
+**Open questions.** None block step 1. Defaults chosen while writing the plan, for the user to check in review:
+- `compaction` and `side_reply` requests carry the whole history, so they get the session's existing blocks too, as the replay test
+  shows billion-context does; forwarded unchanged, `/compact` could exceed the model's window.
+- No header names the project. `<project>` comes from the working directory Claude Code writes into its prompt, or is `unknown-project`. A
+  session's folder never moves once created.
+
 ### Deferred
 
-- **For the M1 grill:** how much of billion-context's request-level behavior outside the kernel counts as "the same" for
-  success criterion 1 (`src/server/prepare-anthropic.ts` alone is 72 KB), and how to record requests for the replay test
-  without credentials or private content in the repo.
 - **For the M2 grill:** a password in `--upstream-proxy` is visible in the process list; the config file should be the place for it.
 - **Import billion-context's existing sessions.** Not asked for; its `index.db` is 1.2 GB. Old sessions would restart
   uncompressed when moved over.
