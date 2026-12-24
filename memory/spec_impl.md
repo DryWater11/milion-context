@@ -6,6 +6,12 @@
 
 ## History
 
+**2026-12-24 · P3 step 2 · Proxy lifetime**
+- `mc start` brings up one hidden background proxy and does nothing when it is up; `mc stop` ends it, and refuses while requests run unless forced.
+- The proxy says who it is under `/_mc/`, closed to web pages and never forwarded. The background proxy logs to daily files, kept 7 days, with shortened session IDs.
+- Not tested: the 10-second limit of `mc start`.
+- Tests 213/214 with 1 skipped, kernel tests 1706/1706, typecheck and lint clean.
+
 **2026-12-24 · P3 step 1 · Scoped config**
 - Settings come from a global and a project JSON file, also per model, resolved for every request; `mc config` shows and edits them.
 - Two projects in one proxy keep their own settings while their requests overlap. A broken file stops only the requests it applies to.
@@ -60,11 +66,6 @@
 - The model's `compress` calls run inside the proxy, and the rounds are joined into one reply; state is in memory.
 - Works live in auto mode with `safeguard_results` intact, so ADR 0002 stands.
 - Tests 40/40, kernel tests 1706/1706, typecheck and lint clean. Prompt, nudges and markers do not match billion-context yet (steps 2–4).
-
-**2026-12-24 · P1 step 4 · Live acceptance, M0 complete**
-- Real Claude Code sessions with streaming, a tool, a subagent and auto mode pass through `mc serve` (`npm run test:live`, 22 s).
-- Auto mode's server-side review gets through: requested and answered in both `main` requests of a probe session.
-- Tests 26/26, kernel tests 1706/1706, typecheck and lint clean. The user confirmed the interactive check.
 
 ## Plans
 
@@ -122,18 +123,17 @@ billion-context's sessions, changing Claude Code's own `cleanupPeriodDays`.
 - **Tests never touch the user's files:** every test uses a temporary home folder and its own port.
 
 **Facts, 2026-12-24** (Claude Code docs; 2.1.354 installed)
-- Settings files are strict JSON. Project local settings override user settings. Edits to them reload in running sessions; whether a changed
-  `env.ANTHROPIC_BASE_URL` does is not checked.
+- Settings files are strict JSON. Project local settings override user settings. Edits to them reload in running sessions, and a changed `env`
+  is applied again (docs, settings reference; not tested).
 - The first prompt is sent after the synchronous `SessionStart` hooks finish. A background process must have its output redirected, or the hook takes up to 10 s
   longer. Exit code 2 shows stderr to the user, and the session goes on.
 - Claude Code excludes `settings.local.json` from git only when it writes the file itself. `mc on` warns when git does not ignore the file.
 
 **Steps**
-2. Proxy lifetime: `/_mc/`, `mc start`, `mc stop` and the log files · two-way · blocked by: none · verify: `node --test tests/lifetime.test.ts tests/proxy.test.ts` exits 0
 3. Settings editor: `mc on` and `mc off` with the record and the start hook, tested over settings files with foreign keys, unusual formatting, a later edit, an existing base URL,
-   comments (refused) and no file; a lint rule keeps settings writes in this module · one-way · blocked by: 2 · verify: `node --test tests/connect.test.ts` and `npm run lint` exit 0
+   comments (refused) and no file; a lint rule keeps settings writes in this module · one-way · blocked by: none · verify: `node --test tests/connect.test.ts` and `npm run lint` exit 0
 4. `mc status` · two-way · blocked by: 3 · verify: `node --test tests/status.test.ts` exits 0
-5. Session list, delete and expiry; a test searches the whole data folder, logs included, for the full session ID after a delete · two-way · blocked by: 2 ·
+5. Session list, delete and expiry; a test searches the whole data folder, logs included, for the full session ID after a delete · two-way · blocked by: none ·
    verify: `node --test tests/session-commands.test.ts tests/sessions.test.ts` exits 0
 6. Live acceptance in a temporary project: `mc on`, the start hook brings the proxy up before the first model request, a project value is in effect, `mc off`
    leaves the settings file byte-identical · two-way · blocked by: 4, 5 · verify: `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 npm run test:live`,

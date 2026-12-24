@@ -2,10 +2,12 @@
 import { parseArgs } from 'node:util';
 import manifest from '../package.json' with { type: 'json' };
 import { createConfig, UsageError } from './config.ts';
+import { start, stop } from './lifetime.ts';
+import { createLogs } from './logs.ts';
 import { createProxy } from './proxy.ts';
 import { createUpstream, type Upstream } from './upstream.ts';
 
-const usage = 'usage: mc --version | mc serve [--port n] [--upstream url] [--upstream-proxy url] | mc config ...';
+const usage = 'usage: mc --version | mc start | mc stop [--force] | mc serve [--port n] [--upstream url] [--upstream-proxy url] | mc config ...';
 const configUsage = 'usage: mc config [--model id] | mc config (set key value | unset key) [--global] [--model key]';
 
 function usageError(message: string) {
@@ -69,8 +71,15 @@ function serve(args: string[]) {
   } catch {
     return usageError('Invalid upstream or upstream proxy configuration');
   }
-  const server = createProxy(upstream, info => console.log(JSON.stringify(info)), message => console.error(message),
-    undefined, config.resolve);
+  const logs = process.env.MC_BACKGROUND === '1' ? createLogs() : undefined;
+  if (logs) process.on('uncaughtExceptionMonitor', (error: unknown) => {
+    logs.warn(`Uncaught exception: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+  });
+  const server = createProxy(upstream, logs?.complete ?? (info => console.log(JSON.stringify(info))),
+    logs?.warn ?? (message => console.error(message)), undefined, config.resolve, () => {
+      // The agent doesn't track sockets still waiting for CONNECT.
+      setTimeout(() => process.exit(0), 1000).unref();
+    });
   server.on('error', (error: NodeJS.ErrnoException) => {
     console.error(`Cannot listen on port ${port}: ${error.code === 'EADDRINUSE' ? 'address already in use' : error.code}`);
     process.exitCode = 1;
@@ -80,21 +89,18 @@ function serve(args: string[]) {
     if (!address || typeof address === 'string') return;
     console.error(`Listening on http://${address.address}:${address.port} upstream=${base.host} proxy=${proxy?.host ?? 'direct'}`);
   });
-  function stop() {
-    server.close();
-    server.closeAllConnections();
-    upstream.destroy();
-    // The agent doesn't track sockets still waiting for CONNECT.
-    setTimeout(() => process.exit(0), 1000).unref();
-  }
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
+  process.on('SIGINT', () => server.shutdown());
+  process.on('SIGTERM', () => server.shutdown());
 }
 
 const [command, ...args] = process.argv.slice(2);
 try {
   if (command === '--version' && !args.length) {
     console.log(manifest.version);
+  } else if (command === 'start' && !args.length) {
+    await start(createConfig().global().port);
+  } else if (command === 'stop' && (!args.length || (args.length === 1 && args[0] === '--force'))) {
+    await stop(createConfig().global().port, args.length > 0);
   } else if (command === 'serve') {
     serve(args);
   } else if (command === 'config') {
@@ -103,6 +109,7 @@ try {
     usageError(usage);
   }
 } catch (error) {
-  console.error(error instanceof Error ? error.message : 'Command failed');
-  process.exitCode = error instanceof UsageError ? 2 : 1;
+  const message = error instanceof Error ? error.message : 'Command failed';
+  console.error(command === 'start' ? message.replace(/[\r\n]+/g, ' ').slice(0, 500) : message);
+  process.exitCode = command === 'start' || error instanceof UsageError ? 2 : 1;
 }

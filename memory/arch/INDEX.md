@@ -12,6 +12,7 @@ stay true, the bugs that must not come back, and the tests.
 | [forwarding.md](forwarding.md) | the proxy server, the upstream client, headers, streaming, cancelling, the upstream proxy | what is forwarded unchanged and what is not, error replies, socket leaks |
 | [compression.md](compression.md) | the engine host, the kernel, our tools and prompt, the loop that joins rounds, session state | folding per request, rounds, the joined stream, what survives |
 | [config.md](config.md) | settings and their defaults, the config files, `mc config`, how a request finds its project | precedence, the project search, broken files |
+| [lifetime.md](lifetime.md) | `mc start`, `mc stop`, the control address `/_mc/`, the log files | one background proxy, who may stop it, what a log may hold |
 
 ## The layers
 
@@ -33,6 +34,7 @@ cli (mc)  ──► settings editor        web UI (M3) ──► admin API
   forwarded unchanged; a conversation request goes through the engine with the session's state → the shortened
   request goes upstream → the reply streams back, except calls to the compression tools, which the proxy answers.
 - **Seams:** only the engine host imports `vendor/acp-kernel`; only the settings editor writes Claude Code settings;
-  only the session store touches the data directory, and only the config module the config files; only the upstream client opens outbound connections.
+  only the session store touches the session folders, only the config module the config files, only the log module the logs; only the upstream client
+  opens outbound connections, and only `src/lifetime.ts` calls the proxy itself.
 - **Enforced by:** import rules in `eslint.config.js` for the kernel (only `src/engine/`) and outbound connections (only
-  `src/upstream.ts`), and file access (only `src/store.ts` and `src/config.ts`). The settings editor's seam gets its rule with the module.
+  `src/upstream.ts`, and plain `http` in `src/lifetime.ts`), and file access (only `src/store.ts`, `src/config.ts` and `src/logs.ts`). The settings editor's seam gets its rule with the module.

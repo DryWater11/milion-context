@@ -7,6 +7,17 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P3 step 2 · Proxy lifetime
+
+- **Summary:** One command starts the proxy in the background, another stops it, and it keeps its own log.
+- **Changes:** new `src/lifetime.ts`, `src/control.ts`, `src/logs.ts`, `tests/lifetime.test.ts`; `src/cli.ts` (`start`, `stop`, logging of the background proxy),
+  `src/proxy.ts` (control address, count of requests in progress, `shutdown`), `eslint.config.js`; new [lifetime.md](../arch/lifetime.md). Built by pi.
+- **Decisions:** a stop request carries the process ID and start time it is meant for, and the proxy compares them. Timeouts and resets are tried again before the port counts as
+  taken. Every failure of `mc start` exits 2, because Claude Code shows a hook's error only then. Log lines keep unexpected error messages, folder paths included; a
+  review proposed known categories only, which would hide real errors.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 213/214, 0 failures, 1 skipped; kernel tests 1706/1706. Three review rounds, the last without findings.
+- **Issues and follow-ups:** open: the 10-second limit of `mc start` is untested. The live tests were not run.
+
 ## 2026-12-24 · P3 step 1 · Scoped config
 
 - **Summary:** Settings can be set globally and per project, also per model, and take effect on the next request.

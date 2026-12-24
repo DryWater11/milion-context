@@ -3,7 +3,7 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 const kernel = { regex: '^#acp-kernel|(?:^|/)vendor/', message: 'Import the kernel only in src/engine/.' };
-const files = { regex: '^(?:node:)?fs(?:/|$)', message: 'Access files only in src/store.ts and src/config.ts.' };
+const files = { regex: '^(?:node:)?fs(?:/|$)', message: 'Access files only in src/store.ts, src/config.ts and src/logs.ts.' };
 const outbound = [
   { regex: '^(?:node:)?(?:https|net|tls|http2|undici)(?:/|$)' },
   { regex: '^(?:node:)?http$', importNames: ['default', 'request', 'get', 'Agent', 'globalAgent', 'ClientRequest'] },
@@ -34,7 +34,7 @@ export default defineConfig(
   },
   {
     files: ['src/**/*.{ts,js}'],
-    ignores: ['src/upstream.ts', 'src/store.ts', 'src/config.ts'],
+    ignores: ['src/upstream.ts', 'src/lifetime.ts', 'src/store.ts', 'src/config.ts', 'src/logs.ts'],
     rules: {
       'no-restricted-globals': ['error', { globals: ['fetch'], checkGlobalObject: true }],
       'no-restricted-imports': ['error', { patterns: [kernel, files, ...outbound] }],
@@ -49,7 +49,14 @@ export default defineConfig(
     rules: { 'no-restricted-imports': ['error', { patterns: [kernel, files] }] },
   },
   {
-    files: ['src/store.ts', 'src/config.ts'],
+    files: ['src/lifetime.ts'],
+    rules: {
+      'no-restricted-globals': ['error', { globals: ['fetch'], checkGlobalObject: true }],
+      'no-restricted-imports': ['error', { patterns: [kernel, files, outbound[0]] }],
+    },
+  },
+  {
+    files: ['src/store.ts', 'src/config.ts', 'src/logs.ts'],
     rules: {
       'no-restricted-globals': ['error', { globals: ['fetch'], checkGlobalObject: true }],
       'no-restricted-imports': ['error', { patterns: [kernel, ...outbound] }],

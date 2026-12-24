@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { control, reserved } from './control.ts';
 import { route, uncompressible } from './claude-code.ts';
 import { openStore, requestDirectory } from './store.ts';
 import { defaults, type Settings } from './settings.ts';
@@ -22,7 +23,7 @@ export interface Completion {
 }
 
 export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root?: string,
-  config: Partial<Settings> | ((cwd: string, model: string) => Settings) = {}) {
+  config: Partial<Settings> | ((cwd: string, model: string) => Settings) = {}, onStop?: () => void) {
   const engine = createEngine();
   const preparing = new Map<string, Promise<void>>();
   const active = new Map<string, { store: ReturnType<typeof openStore>; users: number }>();
@@ -32,10 +33,28 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     warned.add(message);
   }
   const server = createServer({ requestTimeout: 0, headersTimeout: 0, keepAliveTimeout: 0, maxHeaderSize });
+  let inFlight = 0;
+  let stopping = false;
+  function shutdown(res?: ServerResponse) {
+    if (stopping) return;
+    stopping = true;
+    server.close();
+    upstream.destroy();
+    onStop?.();
+    const close = () => server.closeAllConnections();
+    if (!res) return close();
+    // Flush the acknowledgement before tearing down the control socket.
+    res.once('finish', close);
+    res.once('close', close);
+    setTimeout(close, 500).unref();
+  }
   server.maxHeadersCount = 0;
   server.on('checkContinue', (req, res) => server.emit('request', req, res));
   server.on('checkExpectation', (req, res) => server.emit('request', req, res));
   server.on('request', (req, res) => {
+    if (stopping) return req.socket.destroy();
+    if (reserved(requestTarget(req))) return control(req, res, inFlight, shutdown);
+    inFlight++;
     const time = new Date().toISOString();
     const start = performance.now();
     const requestClass = req.headers['x-claude-code-request-class'];
@@ -88,6 +107,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     function complete() {
       if (completed) return;
       completed = true;
+      inFlight--;
       release?.();
       if (req.readableEnded) req.socket.off('close', disconnect);
       if (!res.writableFinished) cancel();
@@ -263,5 +283,5 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     }
   });
   server.timeout = 0;
-  return server;
+  return Object.assign(server, { shutdown });
 }

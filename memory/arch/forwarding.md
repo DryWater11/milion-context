@@ -13,7 +13,8 @@ This describes requests that are not compressed; for conversations see [compress
 - Changed on purpose: `Host`, hop-by-hop headers, and the headers `Connection` names.
 - `node:http`/`node:https`, not `fetch`, because `fetch` decompresses replies.
 - `mc serve` listens on 127.0.0.1 only, on port 17980 unless [configured](config.md). A taken port is an error, never a fallback: Claude Code's settings hold the port.
-- stdout carries one JSON line per request, the `Completion` fields and nothing else; everything else goes to stderr.
+- Paths under `/_mc/` are answered by the proxy itself, see [lifetime.md](lifetime.md).
+- stdout carries one JSON line per request (a log file for the [background proxy](lifetime.md)), the `Completion` fields and nothing else; everything else goes to stderr.
 - The upstream proxy goes to the agent's `proxyEnv` explicitly. For an `http:` upstream the client writes the absolute target
   and `Proxy-Authorization` itself: Node 24's rewrite cannot do that with raw header arrays.
 - Not forwarded: trailers, and 1xx replies other than `100 Continue`. Header blocks over 1 MiB are refused.
