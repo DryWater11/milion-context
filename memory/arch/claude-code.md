@@ -17,6 +17,7 @@ unless marked **unverified**.
 |---|---|
 | `env.ANTHROPIC_BASE_URL` | Routes the traffic. Alone, it keeps the user's claude.ai login as the active credential |
 | `env.CLAUDE_CODE_GATEWAY_HINT_HEADERS` = `1` | Makes Claude Code label each request; off by default on a custom URL |
+| `env.DISABLE_AUTO_COMPACT` = `1` | Keeps Claude Code's own compaction from competing with the model's; set by hand until M2 |
 | one `SessionStart` hook | Starts the proxy when it is down. The port is fixed, so the URL never needs rewriting |
 
 A plugin cannot do this alone: the documented plugin manifest has no field that sets Claude Code's own environment.
@@ -53,5 +54,5 @@ Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-too
 
 ## Tests
 
-`npm run test:live`: streaming, a tool, a subagent, auto mode and a compression with the installed Claude Code. It checks that the
+`npm run test:live`: streaming, a tool, a subagent, auto mode, a compression, and a restart with `claude --resume`, with the installed Claude Code. It checks that the
 `safeguard_results` for a tool call arrive on a joined reply.

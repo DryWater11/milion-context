@@ -1,6 +1,6 @@
 # milion-context — Design Specification (Master Index)
 
-**Status:** genesis, M0 shipped | **Language:** TypeScript, run directly by Node 24 | **Target:** Windows 11, local only
+**Status:** genesis, M0 and M1 shipped | **Language:** TypeScript, run directly by Node 24 | **Target:** Windows 11, local only
 
 **Paths:** every file path in this spec and its sub-files is relative to the repo root unless stated otherwise.
 
@@ -17,6 +17,7 @@ Claude Code CLI first and pi later.
 | [vision.md](vision.md) | **Temporary, until M2.** What this is and is not, success criteria, non-goals, what billion-context taught |
 | [roadmap.md](roadmap.md) | **Temporary, until M2.** Milestones M0–M4 with acceptance criteria and status |
 | [arch/INDEX.md](arch/INDEX.md) | Mechanism catalogue, one file per mechanism, and the layers: design, invariants, traps, tests. Read its row before changing how the project does something every feature relies on |
+| [spec_differences.md](spec_differences.md) | What "the same compression" means, and every accepted difference from billion-context |
 | [spec_layout.md](spec_layout.md) | Every source file with its role: an index into the code |
 | [spec_build.md](spec_build.md) | Environment, dependencies and their pins, every command, gotchas |
 | [spec_test.md](spec_test.md) | Test inventory, how to run one test, gaps |

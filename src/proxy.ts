@@ -61,8 +61,8 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       answer(502, 'api_error', `Upstream ${upstream.host}: ${error.code ?? 'connection failed'}`);
     }
 
-    function answer(status: number, type: string, message: string) {
-      sendJson(status, { type: 'error', error: { type, message } });
+    function answer(status: number, type: string, message: string, headers: string[] = []) {
+      sendJson(status, { type: 'error', error: { type, message } }, ['Content-Type', 'application/json', ...headers]);
     }
 
     function sendJson(status: number, value: unknown, headers = ['Content-Type', 'application/json']) {
@@ -79,7 +79,8 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       cancel();
       const message = `milion-context stopped this request: ${error instanceof Error ? error.message : String(error)}`;
       warn(message);
-      if (!res.headersSent) return answer(400, 'invalid_request_error', message);
+      // After a 400, Claude Code 2.1.354 tries a dozen variants of the request with features removed.
+      if (!res.headersSent) return answer(409, 'invalid_request_error', message, ['x-should-retry', 'false']);
       res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } })}\n\n`);
     }
 

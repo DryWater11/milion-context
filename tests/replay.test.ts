@@ -8,7 +8,7 @@ import { createUpstream } from '../src/upstream.ts';
 import { cases, image, largeResult, type Conversation } from './replay-cases.ts';
 import { driver, fixtures, listen, normalize, type Body } from './replay-driver.ts';
 
-// P2 accepted-differences rows. Check the assumptions:
+// Rows of memory/spec_differences.md. Check the assumptions:
 // neither a disappearing reference tool nor a new local one is a free pass.
 const allowedDifferences = [
   { tool: 'acp_cache', row: 'Offers acp_cache, a report on prompt-cache hits | Not built' },

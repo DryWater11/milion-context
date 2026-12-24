@@ -378,7 +378,7 @@ test('an error event inside the stream reaches the harness and ends the reply', 
 test('a body the engine cannot read stops the request', async t => {
   const { send, seen, logs } = await setup(t, []);
   const { status, raw } = await send('{"messages": 5');
-  assert.equal(status, 400);
+  assert.equal(status, 409);
   assert.match(raw, /invalid_request_error.*milion-context stopped this request/);
   assert.equal(seen.length, 0);
   assert.equal(logs[0]!.outcome, 'stopped');

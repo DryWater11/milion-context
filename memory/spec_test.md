@@ -28,7 +28,8 @@ The skills carry their own tests, which `npm test` does not run: `.claude/skills
 
 ## Gated / slow suites
 
-`npm run test:live` (`tests/live.ts`, about 45 s): four short Sonnet sessions of the installed Claude Code through `mc serve`. It
+`npm run test:live` (`tests/live.ts`, about a minute): Sonnet sessions of the installed Claude Code: streaming, a tool, a subagent, auto mode, a compression, and
+one session across a proxy restart, `claude --resume` and a damaged state file. It
 spends the user's quota, so it runs only when asked. Set `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808` first; unset means direct.
 
 ## Fixtures and golden files
@@ -39,7 +40,7 @@ a raw capture.
 `tests/fixtures/replay/` holds what billion-context 0.1.219 sends for the invented conversations in `tests/replay-cases.ts`. Never edit it by
 hand: `node scripts/record-replay.ts` records it again (a few seconds, no network, needs billion-context 0.1.219 installed globally) and must
 change nothing unless a case changed. Strings over 400 characters are shared through `strings.json`. An allowed difference
-needs a row in plan P2's table and a named entry in the test.
+needs a row in [spec_differences.md](spec_differences.md) and a named entry in the test.
 
 ## Coverage gaps
 

@@ -68,10 +68,12 @@ state and pass it to forks; `src/store.ts` saves it.
 - Nothing about a session is stored outside its folder. Session and agent IDs are checked before they become a path.
 - The filter keeps text when in doubt: losing part of an answer is worse than showing a stray tag.
 - Our calls run only when the stop reason is `tool_use`: a reply cut off by a limit may hold half a call.
-- A failure of our own code ends the request with an `invalid_request_error`; it never goes on uncompressed.
+- A failure of our own code ends the request with a 409 `invalid_request_error` and `x-should-retry: false`, or a stream error event once
+  the reply has started; it never goes on uncompressed.
 
 ## Traps
 
+- **Claude Code retries a 400** about 12 times with features removed (2.1.354), even with `x-should-retry: false`. A 409 with that header is sent once.
 - **Leaving the `for await` loop over a reply destroys it.** At `message_stop` the HTTP reply is still open, so returning there looked
   like an upstream failure and cut off Claude Code. The loop reads to the end. Local fake servers that end at once hide this.
 - **The kernel's converter throws on a `tool_result` without `content`**, which the API allows; the host fills in an empty string.
@@ -87,4 +89,4 @@ state and pass it to forks; `src/store.ts` saves it.
 ## Tests
 
 `tests/compress.test.ts` with a scripted fake model; `tests/requests.test.ts`, `tests/budget.test.ts`, `tests/marks.test.ts` and
-`tests/receipts.test.ts` for the parts; `tests/tools.test.ts` for the other tools, markers and exports; `tests/filter.test.ts` for the text filter; `tests/sessions.test.ts` for the folders; `tests/large-results.test.ts` for large-result storage; `tests/images.test.ts` for images; `tests/replay.test.ts` against billion-context; `live compress in auto mode` in `tests/live.ts` with real Claude Code.
+`tests/receipts.test.ts` for the parts; `tests/tools.test.ts` for the other tools, markers and exports; `tests/filter.test.ts` for the text filter; `tests/sessions.test.ts` for the folders; `tests/large-results.test.ts` for large-result storage; `tests/images.test.ts` for images; `tests/replay.test.ts` against billion-context; `live compress in auto mode` and `live session across a proxy restart` in `tests/live.ts` with real Claude Code.

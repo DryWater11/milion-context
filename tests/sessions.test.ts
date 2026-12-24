@@ -138,7 +138,7 @@ test('bad state stops before upstream, survives intact and can be repaired witho
     writeFileSync(file, damaged);
     const count = seen.length;
     const r = await send();
-    assert.equal(r.status, 400);
+    assert.equal(r.status, 409);
     assert.match(r.body, /invalid_request_error.*Retry.*delete/);
     assert.ok(r.body.includes(JSON.stringify(folder()).slice(1, -1)));
     assert.equal(contents(folder()), damaged);
@@ -159,14 +159,14 @@ test('unwritable state fails closed, including between a compress and its receip
   const file = stateOf(folder()), original = contents(folder());
   chmodSync(file, 0o444);
   try {
-    assert.equal((await send()).status, 400);
+    assert.equal((await send()).status, 409);
     assert.equal(seen.length, 1);
     assert.equal(contents(folder()), original);
   } finally { chmodSync(file, 0o600); }
   replies.push(() => { chmodSync(file, 0o444); return fold; });
   try {
     const result = await send();
-    assert.equal(result.status, 400);
+    assert.equal(result.status, 409);
     assert.doesNotMatch(result.body, /\[ACP\] Compressed/);
     assert.deepEqual(blocks(folder()), []);
   } finally { chmodSync(file, 0o600); }
@@ -628,7 +628,7 @@ for (const damage of ['overwrite', 'remove', 'overlap']) {
     else writeFileSync(file, changed);
     if (damage === 'overlap') {
       const joined = await send();
-      assert.equal(joined.status, 400);
+      assert.equal(joined.status, 409);
       assert.match(joined.body, /state.json.*Retry/);
       assert.equal(seen.length, 1);
       assert.equal(contents(folder()), changed);
@@ -650,7 +650,7 @@ test('a late stream cannot publish an overlapping request’s failed fold', { ti
   replies.push('stream', () => { chmodSync(file, 0o444); return fold; });
   const first = await request({ messages: history, stream: true });
   try {
-    assert.equal((await send()).status, 400);
+    assert.equal((await send()).status, 409);
   } finally { chmodSync(file, 0o600); }
   const committed = contents(folder());
   assert.deepEqual(blocks(folder()), []);
@@ -679,8 +679,8 @@ test('deleting an active folder prevents a late stream from writing into its rep
 test('unsafe IDs never reach disk or upstream; project paths are distinct and stable', async t => {
   const { root, send, seen } = await setup(t);
   for (const id of ['..', '../escape', 'a/b', 'a\\b', 'C:drive', 'a%2fb', 'CON', 'nul', 'id.', 'a'.repeat(129)]) {
-    assert.equal((await send(id)).status, 400);
-    assert.equal((await send('main', history, 'subagent', id)).status, 400);
+    assert.equal((await send(id)).status, 409);
+    assert.equal((await send('main', history, 'subagent', id)).status, 409);
   }
   assert.deepEqual(readdirSync(root), []);
   assert.equal(seen.length, 0);

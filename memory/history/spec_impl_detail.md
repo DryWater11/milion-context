@@ -7,6 +7,21 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P2 step 8 · Live acceptance, M1 complete
+
+- **Summary:** Compression works in a real Claude Code session and survives a proxy restart and `claude --resume`. Plan P2 and milestone M1 are done.
+- **Changes:** `tests/live.ts` (new test "live session across a proxy restart"; `workspace`, `claude` and `serve` split out; `DISABLE_AUTO_COMPACT=1`);
+  `src/proxy.ts` (status of our own failure); statuses in `tests/compress.test.ts` and `tests/sessions.test.ts`; new `memory/spec_differences.md`.
+- **Decisions:** our own failure answers 409 `invalid_request_error` with `x-should-retry: false`, not 400 as the plan said. The plan asked for an error that is
+  not retried. Main requests sent per error reply, Claude Code 2.1.354 on a resumed session: 400 and 422, 12 (the header does not help); 404, 6, with a
+  misleading message about the model; 403, 3; 409 or 500 with the header, 1, with our message shown.
+- **Results:** `npm run test:live`'s three tests pass; typecheck 0 errors; lint 0 findings; tests 181/181; kernel tests 1706/1706. Compressed, found and restored in
+  one session; the exported file holds the original text; the resumed request holds the summary block and not the file; a damaged `state.json` gives one
+  request, a visible error, nothing upstream, and stays as it is.
+- **Issues and follow-ups:** after an error event inside a started stream, Claude Code asks once more without streaming. The user must set
+  `DISABLE_AUTO_COMPACT=1` and the proxy URL by hand until `mc on` (M2). Nothing deletes old session folders yet (M2). The live tests use Sonnet with
+  `claude -p`; interactive mode was not tested.
+
 ## 2026-12-24 · P2 step 7 · Image shrinking
 
 - **Summary:** With the switch on, large images are sent smaller, and the model can read the original when it needs the detail.

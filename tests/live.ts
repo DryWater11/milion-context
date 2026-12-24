@@ -5,7 +5,8 @@ import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { existsSync, globSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
@@ -19,9 +20,11 @@ interface Event {
   type: string;
   subtype?: string;
   permissionMode?: string;
+  session_id?: string;
   parent_tool_use_id?: string | null;
   message?: { content: {
     type: string;
+    text?: string;
     name?: string;
     id?: string;
     tool_use_id?: string;
@@ -38,9 +41,61 @@ for (const key of Object.keys(env)) {
   if (/^(ANTHROPIC_|CLAUDE|DISABLE_AUTO_COMPACT$|HTTPS?_PROXY$|NO_PROXY$)/i.test(key)) delete env[key];
 }
 
-async function session(address: string, kind: 'read' | 'agent' | 'auto' | 'compress', diagnostics: string[]) {
+/** An empty directory for Claude Code; removed with the project folder Claude Code keeps for it. */
+async function workspace<T>(use: (cwd: string) => Promise<T>): Promise<T> {
   const cwd = await mkdtemp(join(tmpdir(), 'mc-live-'));
+  const project = join(homedir(), '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  // Another directory can map to the same project name; its history is not ours to touch.
+  if (existsSync(project)) {
+    await rm(cwd, { recursive: true });
+    return workspace(use);
+  }
   try {
+    return await use(cwd);
+  } finally {
+    const removed = await Promise.allSettled([cwd, project].map(path => rm(path, { recursive: true, force: true, maxRetries: 3 })));
+    for (const result of removed) if (result.status === 'rejected') console.error('Cleanup failed:', result.reason);
+  }
+}
+
+async function claude(address: string, cwd: string, prompt: string, options: string[], limit: number, diagnostics: string[]) {
+  const settings = { env: { ANTHROPIC_BASE_URL: address, CLAUDE_CODE_GATEWAY_HINT_HEADERS: '1', DISABLE_AUTO_COMPACT: '1' } };
+  const child = spawn('claude', ['-p', prompt, '--output-format', 'stream-json', '--verbose',
+    '--include-partial-messages', '--setting-sources', 'project', '--strict-mcp-config',
+    '--model', 'sonnet', '--settings', JSON.stringify(settings), ...options],
+  { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    try {
+      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+      if (process.platform === 'win32') {
+        const kill = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
+        if (kill.status !== 0) child.kill('SIGKILL');
+      } else {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+      }
+    } finally {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }
+  }, limit);
+  await once(child, 'close').finally(() => clearTimeout(timeout));
+  diagnostics.push(stderr);
+  assert.ok(!timedOut, 'claude timed out');
+  assert.equal(child.signalCode, null, `claude killed by ${child.signalCode}`);
+  const events = stdout.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Event);
+  const result = events.find(e => e.type === 'result');
+  diagnostics.push(result?.result || result?.errors?.join('\n') || 'No result');
+  return { events, result, exitCode: child.exitCode };
+}
+
+async function session(address: string, kind: 'read' | 'agent' | 'auto' | 'compress', diagnostics: string[]) {
+  await workspace(async (cwd) => {
     const word = randomBytes(12).toString('hex');
     const file = join(cwd, 'word.txt');
     const long = join(cwd, 'long.txt');
@@ -57,39 +112,10 @@ async function session(address: string, kind: 'read' | 'agent' | 'auto' | 'compr
         + '(5) Call the compress tool once for the messages that hold the file, with a short summary. '
         + `(6) Run with Bash exactly: echo ${word} > word.txt. Then reply done.`, '--permission-mode', 'auto'],
     } as const)[kind];
-    const settings = { env: { ANTHROPIC_BASE_URL: address, CLAUDE_CODE_GATEWAY_HINT_HEADERS: '1' } };
-    const child = spawn('claude', ['-p', prompt, '--output-format', 'stream-json', '--verbose',
-      '--include-partial-messages', '--setting-sources', 'project', '--strict-mcp-config',
-      '--no-session-persistence', '--model', 'sonnet', '--settings', JSON.stringify(settings), ...options],
-    { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
-    let timedOut = false;
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      try {
-        if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-        if (process.platform === 'win32') {
-          const kill = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
-          if (kill.status !== 0) child.kill('SIGKILL');
-        } else {
-          try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
-        }
-      } finally {
-        child.stdout.destroy();
-        child.stderr.destroy();
-      }
-    }, kind === 'compress' ? 90_000 : 180_000);
-    await once(child, 'close').finally(() => clearTimeout(timeout));
-    diagnostics.push(`${kind}: ${stderr}`);
-    assert.ok(!timedOut, `${kind} timed out`);
-    assert.equal(child.signalCode, null, `${kind} killed by ${child.signalCode}`);
-    const events = stdout.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Event);
-    const result = events.find(e => e.type === 'result');
-    diagnostics.push(result?.result || result?.errors?.join('\n') || 'No result');
-    assert.equal(child.exitCode, 0);
+    diagnostics.push(kind);
+    const { events, result, exitCode } = await claude(address, cwd, prompt, ['--no-session-persistence', ...options],
+      kind === 'compress' ? 90_000 : 180_000, diagnostics);
+    assert.equal(exitCode, 0);
     assert.ok(result && !result.is_error && result.subtype === 'success');
     const tools = events.filter(e => e.type === 'assistant').flatMap(e =>
       e.message!.content.filter(b => b.type === 'tool_use').map(b => ({ ...b, parent: e.parent_tool_use_id })));
@@ -116,29 +142,36 @@ async function session(address: string, kind: 'read' | 'agent' | 'auto' | 'compr
         assert.ok(successful.some(tool => tool.name === 'Read' && tool.parent && tool.parent === agents[0]!.id));
       }
     }
-  } finally {
-    await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
+  });
+}
+
+async function serve(home: string, args: string[], log: string[]) {
+  const mc = spawn(process.execPath, ['src/cli.ts', 'serve', '--port', '0', ...args], { env: { ...env, HOME: home, USERPROFILE: home } });
+  const closed = once(mc, 'close');
+  const stop = async () => {
+    mc.kill();
+    await closed;
+  };
+  createInterface({ input: mc.stdout }).on('line', line => log.push(line));
+  const startup = setTimeout(() => mc.kill(), 10_000);
+  const { value } = await createInterface({ input: mc.stderr })[Symbol.asyncIterator]().next();
+  clearTimeout(startup);
+  const address = /^Listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(String(value))?.[1];
+  if (!address) {
+    await stop();
+    assert.fail(String(value));
   }
+  return { address, stop };
 }
 
 test('live Claude Code through mc serve', async t => {
   const proxy = process.env.MC_LIVE_UPSTREAM_PROXY;
-  const home = tempRoot(t);
-  const mc = spawn(process.execPath, ['src/cli.ts', 'serve', '--port', '0',
-    ...(proxy ? ['--upstream-proxy', proxy] : [])], { env: { ...env, HOME: home, USERPROFILE: home } });
-  const closed = once(mc, 'close');
   const diagnostics: string[] = [];
   const log: string[] = [];
-  createInterface({ input: mc.stdout }).on('line', line => log.push(line));
   const parse = (line: string) => JSON.parse(line) as Completion;
-  const startup = setTimeout(() => mc.kill(), 10_000);
   try {
+    const { address, stop } = await serve(tempRoot(t), proxy ? ['--upstream-proxy', proxy] : [], log);
     try {
-      const lines = createInterface({ input: mc.stderr });
-      const { value } = await lines[Symbol.asyncIterator]().next();
-      clearTimeout(startup);
-      const address = /^Listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(String(value))?.[1];
-      assert.ok(address, String(value));
       for (const kind of ['read', 'agent', 'auto'] as const) {
         const start = log.length;
         await session(address, kind, diagnostics);
@@ -158,9 +191,7 @@ test('live Claude Code through mc serve', async t => {
         }
       }
     } finally {
-      clearTimeout(startup);
-      mc.kill();
-      await closed;
+      await stop();
     }
     for (const r of log.map(parse)) {
       if (r.requestClass === 'main' || r.requestClass === 'subagent') {
@@ -233,6 +264,97 @@ test('live compress in auto mode', async t => {
       server.close();
       server.closeAllConnections();
     }
+    upstream.destroy();
+  }
+});
+
+test('live session across a proxy restart', async (t) => {
+  const proxy = process.env.MC_LIVE_UPSTREAM_PROXY;
+  const upstream = createUpstream(new URL('https://api.anthropic.com'), proxy ? new URL(proxy) : undefined);
+  const home = tempRoot(t);
+  const sent: string[] = [], all: string[] = [], log: string[] = [], diagnostics: string[] = [];
+  // Stands in for the API to see what the proxy sends, and passes it on.
+  const api = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk)).on('end', () => {
+      const body = Buffer.concat(chunks);
+      all.push(body.toString());
+      if (req.headers['x-claude-code-request-class'] === 'main') sent.push(body.toString());
+      const outgoing = upstream.request(req, (reply) => {
+        res.writeHead(reply.statusCode!, reply.headers);
+        reply.on('error', () => res.destroy()).pipe(res);
+      }, body.length ? body : undefined).on('error', () => res.destroy());
+      if (!body.length) outgoing.end();
+    });
+  });
+  let stop: (() => Promise<void>) | undefined;
+  try {
+    await once(api.listen(0, '127.0.0.1'), 'listening');
+    // Each run gets a new proxy, stopped afterwards so that its log is complete.
+    const run = async (cwd: string, prompt: string, options: string[], limit: number) => {
+      const mc = await serve(home, ['--upstream', `http://127.0.0.1:${(api.address() as AddressInfo).port}`], log);
+      stop = mc.stop;
+      const result = await claude(mc.address, cwd, prompt, options, limit, diagnostics);
+      await mc.stop();
+      return result;
+    };
+    const done = () => log.map(line => JSON.parse(line) as Completion);
+    const mains = () => done().filter(r => r.requestClass === 'main');
+    await workspace(async (cwd) => {
+      const long = join(cwd, 'long.txt');
+      const lines = Array.from({ length: 700 }, () => randomBytes(24).toString('hex'));
+      // From the middle: a summary may quote the first or last line.
+      const buried = lines[350]!;
+      await writeFile(long, lines.join('\n'));
+      const work = await run(cwd, `This tests context compression. Do these steps in order, one tool call per message: (1) Read ${long}. `
+        + '(2) Run with Bash: echo one. (3) Run with Bash: echo two. (4) Run with Bash: echo three. '
+        + '(5) Call the compress tool once for the messages that hold the file; its summary must contain the word heliotrope. '
+        + '(6) Call search_context for heliotrope. (7) Call decompress for that block; do not open the exported file. Then reply done.',
+      ['--allowedTools', 'Read,Bash(echo:*)'], 120_000);
+      assert.equal(work.exitCode, 0);
+      const shown = work.events.filter(e => e.type === 'assistant').flatMap(e => e.message!.content).map(b => b.text ?? '').join('');
+      for (const marker of ['📦 [ACP] Compressed', '🔍 [ACP] Found 1 block(s)', '📤 [ACP] Block b1 content']) {
+        assert.ok(shown.includes(marker), `missing ${marker} in ${shown}`);
+      }
+      assert.ok(sent.some(body => body.includes(buried)), 'the file never went upstream');
+
+      const resume = ['--resume', work.events.find(e => e.session_id)!.session_id!];
+      const saved = (name: string) => globSync(`.local/share/milion-context/sessions/*/${resume[1]}/${name}`, { cwd: home }).map(path => join(home, path));
+      const exported = await Promise.all(saved('exports/*').map(path => readFile(path, 'utf8')));
+      assert.ok(exported.some(text => text.includes(buried)), 'decompress did not restore the file text');
+      const before = sent.length;
+      const resumed = await run(cwd, 'Reply with only the word five.', resume, 60_000);
+      assert.equal(resumed.exitCode, 0);
+      assert.match(resumed.result?.result ?? '', /five/i);
+      assert.equal(sent.length, before + 1);
+      // The prompt names the word too, so look for it in the block's own text.
+      const texts = (JSON.parse(sent.at(-1)!) as Body).messages.flatMap(m => typeof m.content === 'string' ? [m.content]
+        : m.content.map(b => 'text' in b && typeof b.text === 'string' ? b.text : ''));
+      assert.ok(texts.some(text => text.includes('[Compressed conversation section]') && text.includes('heliotrope')), 'the summary was not sent');
+      assert.ok(!sent.at(-1)!.includes(buried), 'the resumed history is not compressed');
+      assert.ok(mains().every(r => r.status === 200 && r.outcome === 'complete'));
+      assert.equal(mains().at(-1)!.blocks, 1);
+
+      const [state] = saved('state.json');
+      assert.ok(state, 'no state file');
+      await writeFile(state, 'damaged');
+      const count = log.length;
+      const broken = await run(cwd, 'Reply with only the word six.', resume, 60_000);
+      assert.ok(broken.result?.is_error);
+      assert.match(broken.result.result ?? '', /milion-context stopped this request/);
+      const stopped = done().slice(count).filter(r => r.outcome === 'stopped' || r.requestClass === 'main');
+      assert.deepEqual(stopped.map(r => [r.requestClass, r.status]), [['main', 409]]);
+      // Whatever its class, no request with this prompt may reach the API.
+      assert.ok(!all.some(body => body.includes('only the word six')), 'the stopped request went upstream');
+      assert.equal(await readFile(state, 'utf8'), 'damaged');
+    });
+  } catch (error) {
+    t.diagnostic([...diagnostics, 'mc log:', ...log].join('\n'));
+    throw error;
+  } finally {
+    await stop?.();
+    api.close();
+    api.closeAllConnections();
     upstream.destroy();
   }
 });
