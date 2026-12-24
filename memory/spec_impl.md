@@ -6,6 +6,12 @@
 
 ## History
 
+**2026-12-24 · P2 step 2 · Replay test**
+- `tests/replay.test.ts` compares our requests with those recorded from billion-context 0.1.219 for 17 invented conversations.
+- All 18 comparisons still differ and are `todo` with the step that must fix each; re-recording changes nothing.
+- It showed that large-result storage and image shrinking are off on the user's machine. The user decided: build both, off by default; no `acp_cache`.
+- Tests 41/41 plus 18 todo, kernel tests 1706/1706, typecheck and lint clean.
+
 **2026-12-24 · P2 step 1 · Compress, end to end**
 - The model's `compress` calls run inside the proxy, and the rounds are joined into one reply; state is in memory.
 - Works live in auto mode with `safeguard_results` intact, so ADR 0002 stands.
@@ -59,8 +65,9 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 - **Loop:** the proxy runs calls to its own tools. A reply with only such calls is continued upstream, at most 10 rounds; a reply
   that also calls a harness tool goes back to the harness. Wrong tool input is returned to the model as an error.
 - **Visible markers** (`[ACP] Compressed …`) are written into the reply and stripped from later requests.
-- **Large tool results** (about 4000 tokens or more) are stored and replaced by an excerpt, with `acp_retrieve`. **Images** are shrunk to
-  1600 px, with `acp_read_original_image`, using `jimp` 1.6.1, the first runtime dependency.
+- **Two extras, built but off by default** (user, 2026-12-24, after step 2 showed that the user's billion-context does neither): **large tool
+  results** (about 4000 tokens or more) are stored and replaced by an excerpt, with `acp_retrieve`; **images** are shrunk to 1600 px, with
+  `acp_read_original_image`, using `jimp` 1.6.1, the first runtime dependency. While one is off, its tool is not offered.
 - **Request classes:** `main`, `subagent` and `workflow` are compressed; `auxiliary` is forwarded unchanged. Without a class label:
   forward unchanged and warn on stderr, never guess.
 - **Session folder:** `~/.local/share/milion-context/sessions/<project>/<session-id>/` with `state.json`, `meta.json` (project, dates, model),
@@ -83,7 +90,9 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 | Forwards the request unchanged when compression fails | Stops it with an error |
 | Other harnesses, API formats and the MCP/plugin mode | Not built |
 | One database for all sessions | One folder per session |
-| Optional features that are off with the user's settings | Not built |
+| Optional features that are off with the user's settings | Not built, except large-result storage and image shrinking |
+| Offers `acp_cache`, a report on prompt-cache hits | Not built |
+| Offers `acp_read_original_image` even when `jimp` is missing and nothing can be shrunk | Offered only with image shrinking on |
 
 **Facts, 2026-12-24.** Source: tag v0.1.219 of `github.com/ranxianglei/billion-context`.
 - Request side: `src/server/prepare-anthropic.ts`. Loop: `src/loop/core.ts`, `src/loop/adapter-anthropic.ts`. Tools: `applyRanges` in `src/stream.ts`,
@@ -91,24 +100,22 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 - billion-context cannot compress Threads requests or a system prompt with `cache_control.scope: "global"`. A structure-only probe of
   Claude Code 2.1.354 (two `claude -p` Sonnet sessions, 10 requests, with a subagent and auto mode) saw neither. Interactive mode, Opus and long
   sessions were not probed. A request of either kind is forwarded unchanged with a warning.
+- `compress.ccr` is off unless configured (`src/server/handle.ts`, "CCR is opt-in on every lane"); billion-context's `docs/configuration.md` says
+  it is on, which is stale. `jimp` is an optional dependency and is missing from the user's install.
 - Claude Code puts `system` messages inside `messages` and moves its `cache_control` marks each turn.
 
 **Steps**
-2. Replay test: a script runs invented conversations through the installed billion-context 0.1.219 against a local fake model, with its
-   own port, config and data directory, never the user's, and saves what it sends in `tests/fixtures/replay/`. `tests/replay.test.ts` runs the same
-   conversations through our proxy and compares the JSON after normalizing IDs and times. Allowed differences are a named list in the
-   test; cases waiting for a later step are marked `todo` with its number · fixture format one-way · blocked by: 1 · verify:
-   `node --test tests/replay.test.ts` exits 0, and a second run of the script leaves `git status --short tests/fixtures/replay` unchanged
-3. Matching requests: prompts, message references, nudges, token counts, cache marks, reasoning · two-way · blocked by: 2 · verify:
+3. Matching requests: prompts, message references, nudges, token counts, cache marks, reasoning · two-way · blocked by: none · verify:
    `node --test tests/replay.test.ts` exits 0 with no `todo` for step 3
 4. `decompress`, `search_context`, `acp_status` and the visible markers · two-way · blocked by: 3 · verify: `node --test tests/replay.test.ts tests/tools.test.ts`
    exits 0 with no `todo` for step 4
 5. Session folders: atomic saving, resume, fork, subagents, `/compact`, stop on failure; a lint rule for the data directory seam ·
    folder layout one-way · blocked by: 4 · verify: `node --test tests/sessions.test.ts tests/replay.test.ts && npm run lint` exits 0, covering a proxy
    restart, a damaged `state.json` left byte-identical with nothing sent upstream, and a session ID found nowhere after its folder is deleted
-6. Large-result storage and `acp_retrieve` · two-way · blocked by: 5 · verify: `node --test tests/replay.test.ts tests/large-results.test.ts` exits 0 with
-   no `todo` for step 6
-7. Image shrinking and `acp_read_original_image` · two-way · blocked by: 5 · verify: `node --test tests/replay.test.ts tests/images.test.ts` exits 0 with no
+6. Large-result storage and `acp_retrieve`, off by default; its replay case is recorded with the feature on · two-way · blocked by: 5 ·
+   verify: `node --test tests/replay.test.ts tests/large-results.test.ts` exits 0 with no `todo` for step 6
+7. Image shrinking and `acp_read_original_image`, off by default; adds its replay case, recorded with the feature on and `jimp` available
+   to a copy of billion-context, never to the user's install · two-way · blocked by: 5 · verify: `node --test tests/replay.test.ts tests/images.test.ts` exits 0 with no
    `todo` left
 8. Live acceptance: in one real session the model compresses, decompresses and searches; the proxy restarts; after `claude --resume` the
    compressed history is still in effect; a damaged state file shows its error once, without retries · two-way · blocked by: 6, 7 · verify:

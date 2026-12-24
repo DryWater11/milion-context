@@ -1,0 +1,505 @@
+[
+  {
+    "model": "claude-sonnet-4-6",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<acp tokens=\"5\" type=\"text\" time=\"TIME\">m00001</acp>\nWarehouse large-off."
+          },
+          {
+            "type": "text",
+            "text": "<acp tokens=\"4\" type=\"text\" time=\"TIME\">m00002</acp>\nStart inventory."
+          },
+          {
+            "type": "text",
+            "text": "<acp tokens=\"3\" type=\"text\" time=\"TIME\">m00003</acp>\nList crates.",
+            "cache_control": {
+              "type": "ephemeral",
+              "ttl": "1h"
+            }
+          }
+        ]
+      },
+      {
+        "role": "system",
+        "content": [
+          {
+            "type": "text",
+            "text": "<acp tokens=\"6\" type=\"text\" time=\"TIME\">m00004</acp>\nLocal ledger available.",
+            "cache_control": {
+              "type": "ephemeral",
+              "ttl": "1h"
+            }
+          }
+        ]
+      }
+    ],
+    "metadata": {
+      "user_id": "{\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"account_uuid\":\"\",\"session_id\":\"00000000-1234-4123-8123-000000000028\"}"
+    },
+    "max_tokens": 4096,
+    "stream": true,
+    "safeguards": [],
+    "system": [
+      {
+        "type": "text",
+        "text": "Inventory assistant."
+      },
+      {
+        "type": "text",
+        "text": "Check manifests.",
+        "cache_control": {
+          "type": "ephemeral",
+          "ttl": "1h"
+        }
+      },
+      {
+        "type": "text",
+        "text": "Use the ledger.",
+        "cache_control": {
+          "type": "ephemeral",
+          "ttl": "1h"
+        }
+      },
+      {
+        "type": "text",
+        "text": {
+          "$text": "s0"
+        }
+      }
+    ],
+    "tools": [
+      {
+        "name": "Bash",
+        "description": "Run a command.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "compress",
+        "description": {
+          "$text": "s1"
+        },
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string",
+              "description": "ONE plain string holding ALL ranges to compress — each block starts with its 'm00150–m00220 optional topic' header line followed by that block's summary markdown. Batch multiple ranges into ONE call — do not split into one call per range."
+            }
+          }
+        }
+      },
+      {
+        "name": "decompress",
+        "description": "Restores previously compressed content. Use when you need exact details lost in compression. By default restores one tier up. Use full:true for all the way to original messages. Use toFile to write to file instead of inflating context. Pass imageRef (an mNNNNN ref) to restore a stripped/folded image's original pixels to a file you open with the read tool; imageRef:\"list\" shows what is restorable.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "blockId": {
+              "type": "string",
+              "description": "Block ID to decompress (e.g. b5)"
+            },
+            "toFile": {
+              "type": "string",
+              "description": "Optional: write content to file instead of context"
+            },
+            "full": {
+              "type": "boolean",
+              "description": "Restore all the way to original messages"
+            },
+            "imageRef": {
+              "type": "string",
+              "description": "Optional mNNNNN message ref whose IMAGE payload you want restored (an image that was stripped or folded away). Pass \"list\" to enumerate every image currently restorable. Restored images are written to host-readable files and their paths returned — open them with the read tool. Independent of blockId/range and of CCR."
+            }
+          },
+          "required": [
+            "blockId"
+          ]
+        }
+      },
+      {
+        "name": "search_context",
+        "description": "Search through compressed block summaries by keyword. Use BEFORE decompressing to find the right block.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Search query"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Max results (default 5)"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      },
+      {
+        "name": "acp_status",
+        "description": "Show context usage and compressible ranges. No args = overview; pass scope/view/tool/sort/limit/archiveDetail for targeted listings; protectedMass:true adds the attribution-only protected-mass line (off by default).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "type": "string",
+              "description": "\"uncompressed\": history outside active blocks; \"compressed\": block ledger; omit = default overview"
+            },
+            "view": {
+              "type": "string",
+              "description": "\"ranges\" (default) for the compressible-ranges listing; \"messages\" for a per-message drill-down"
+            },
+            "tool": {
+              "type": "string",
+              "description": "With view:\"messages\": only list results of this tool name"
+            },
+            "sort": {
+              "type": "string",
+              "description": "With view:\"messages\": order by \"size\", \"time\", \"tool\", or \"age\""
+            },
+            "limit": {
+              "type": "number",
+              "description": "Max entries to list"
+            },
+            "archiveDetail": {
+              "type": "boolean",
+              "description": "List pre-compaction archived blocks per-id instead of grouped by reason"
+            },
+            "protectedMass": {
+              "type": "boolean",
+              "description": "Off by default. Adds the PROTECTED MASS attribution line: token mass metered into usage but reachable by no compress offer (hard protection + the protected recent window). It explains, it does not offer work — pass it when asked where the uncompressible mass is."
+            }
+          }
+        }
+      },
+      {
+        "name": "acp_cache",
+        "description": {
+          "$text": "s2"
+        },
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "detail": {
+              "type": "string",
+              "enum": [
+                "summary",
+                "full"
+              ],
+              "description": "\"summary\" (default): totals, verdicts, notable folds, anomalous requests only. \"full\": every retained fold and its line-item breakdown (most-recent window — the output states the cap)."
+            }
+          }
+        }
+      },
+      {
+        "name": "acp_read_original_image",
+        "description": {
+          "$text": "s3"
+        },
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "The mNNNNN message ref quoted in the [bili] downsample note beside the shrunken image."
+            }
+          },
+          "required": [
+            "ref"
+          ]
+        }
+      }
+    ],
+    "thinking": {
+      "type": "adaptive",
+      "display": "omitted"
+    },
+    "context_management": {
+      "edits": [
+        {
+          "type": "clear_thinking_20251015",
+          "keep": "all"
+        }
+      ]
+    },
+    "output_config": {
+      "effort": "medium"
+    }
+  },
+  {
+    "model": "claude-sonnet-4-6",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<acp tokens=\"5\" type=\"text\" time=\"TIME\">m00001</acp>\nWarehouse large-off."
+          },
+          {
+            "type": "text",
+            "text": "<acp tokens=\"4\" type=\"text\" time=\"TIME\">m00002</acp>\nStart inventory."
+          },
+          {
+            "type": "text",
+            "text": "<acp tokens=\"3\" type=\"text\" time=\"TIME\">m00003</acp>\nList crates."
+          }
+        ]
+      },
+      {
+        "role": "system",
+        "content": [
+          {
+            "type": "text",
+            "text": "<acp tokens=\"6\" type=\"text\" time=\"TIME\">m00004</acp>\nLocal ledger available."
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_Bash",
+            "name": "Bash",
+            "input": {
+              "command": "list-crates"
+            },
+            "cache_control": {
+              "type": "ephemeral",
+              "ttl": "1h"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_Bash",
+            "content": {
+              "$text": "s18"
+            },
+            "cache_control": {
+              "type": "ephemeral",
+              "ttl": "1h"
+            }
+          }
+        ]
+      }
+    ],
+    "metadata": {
+      "user_id": "{\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"account_uuid\":\"\",\"session_id\":\"00000000-1234-4123-8123-000000000028\"}"
+    },
+    "max_tokens": 4096,
+    "stream": true,
+    "safeguards": [],
+    "system": [
+      {
+        "type": "text",
+        "text": "Inventory assistant."
+      },
+      {
+        "type": "text",
+        "text": "Check manifests.",
+        "cache_control": {
+          "type": "ephemeral",
+          "ttl": "1h"
+        }
+      },
+      {
+        "type": "text",
+        "text": "Use the ledger.",
+        "cache_control": {
+          "type": "ephemeral",
+          "ttl": "1h"
+        }
+      },
+      {
+        "type": "text",
+        "text": {
+          "$text": "s0"
+        }
+      }
+    ],
+    "tools": [
+      {
+        "name": "Bash",
+        "description": "Run a command.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "compress",
+        "description": {
+          "$text": "s1"
+        },
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string",
+              "description": "ONE plain string holding ALL ranges to compress — each block starts with its 'm00150–m00220 optional topic' header line followed by that block's summary markdown. Batch multiple ranges into ONE call — do not split into one call per range."
+            }
+          }
+        }
+      },
+      {
+        "name": "decompress",
+        "description": "Restores previously compressed content. Use when you need exact details lost in compression. By default restores one tier up. Use full:true for all the way to original messages. Use toFile to write to file instead of inflating context. Pass imageRef (an mNNNNN ref) to restore a stripped/folded image's original pixels to a file you open with the read tool; imageRef:\"list\" shows what is restorable.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "blockId": {
+              "type": "string",
+              "description": "Block ID to decompress (e.g. b5)"
+            },
+            "toFile": {
+              "type": "string",
+              "description": "Optional: write content to file instead of context"
+            },
+            "full": {
+              "type": "boolean",
+              "description": "Restore all the way to original messages"
+            },
+            "imageRef": {
+              "type": "string",
+              "description": "Optional mNNNNN message ref whose IMAGE payload you want restored (an image that was stripped or folded away). Pass \"list\" to enumerate every image currently restorable. Restored images are written to host-readable files and their paths returned — open them with the read tool. Independent of blockId/range and of CCR."
+            }
+          },
+          "required": [
+            "blockId"
+          ]
+        }
+      },
+      {
+        "name": "search_context",
+        "description": "Search through compressed block summaries by keyword. Use BEFORE decompressing to find the right block.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Search query"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Max results (default 5)"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      },
+      {
+        "name": "acp_status",
+        "description": "Show context usage and compressible ranges. No args = overview; pass scope/view/tool/sort/limit/archiveDetail for targeted listings; protectedMass:true adds the attribution-only protected-mass line (off by default).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "type": "string",
+              "description": "\"uncompressed\": history outside active blocks; \"compressed\": block ledger; omit = default overview"
+            },
+            "view": {
+              "type": "string",
+              "description": "\"ranges\" (default) for the compressible-ranges listing; \"messages\" for a per-message drill-down"
+            },
+            "tool": {
+              "type": "string",
+              "description": "With view:\"messages\": only list results of this tool name"
+            },
+            "sort": {
+              "type": "string",
+              "description": "With view:\"messages\": order by \"size\", \"time\", \"tool\", or \"age\""
+            },
+            "limit": {
+              "type": "number",
+              "description": "Max entries to list"
+            },
+            "archiveDetail": {
+              "type": "boolean",
+              "description": "List pre-compaction archived blocks per-id instead of grouped by reason"
+            },
+            "protectedMass": {
+              "type": "boolean",
+              "description": "Off by default. Adds the PROTECTED MASS attribution line: token mass metered into usage but reachable by no compress offer (hard protection + the protected recent window). It explains, it does not offer work — pass it when asked where the uncompressible mass is."
+            }
+          }
+        }
+      },
+      {
+        "name": "acp_cache",
+        "description": {
+          "$text": "s2"
+        },
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "detail": {
+              "type": "string",
+              "enum": [
+                "summary",
+                "full"
+              ],
+              "description": "\"summary\" (default): totals, verdicts, notable folds, anomalous requests only. \"full\": every retained fold and its line-item breakdown (most-recent window — the output states the cap)."
+            }
+          }
+        }
+      },
+      {
+        "name": "acp_read_original_image",
+        "description": {
+          "$text": "s3"
+        },
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "The mNNNNN message ref quoted in the [bili] downsample note beside the shrunken image."
+            }
+          },
+          "required": [
+            "ref"
+          ]
+        }
+      }
+    ],
+    "thinking": {
+      "type": "adaptive",
+      "display": "omitted"
+    },
+    "context_management": {
+      "edits": [
+        {
+          "type": "clear_thinking_20251015",
+          "keep": "all"
+        }
+      ]
+    },
+    "output_config": {
+      "effort": "medium"
+    }
+  }
+]

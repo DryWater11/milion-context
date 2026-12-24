@@ -7,6 +7,21 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P2 step 2 · Replay test
+
+- **Summary:** What billion-context 0.1.219 sends for invented conversations is recorded, and our requests are compared with it.
+- **Changes:** `scripts/record-replay.ts`, `scripts/replay-isolation.ts`, `tests/replay.test.ts`, `tests/replay-driver.ts`, `tests/replay-cases.ts`,
+  `tests/fixtures/replay/` (17 conversations, 952 KB). In plan P2: steps 6 and 7 are off by default, two more accepted differences.
+- **Decisions:** the user, on the finding below: build large-result storage and image shrinking, off by default; leave out `acp_cache`.
+  Ours: `acp_read_original_image` is offered only with shrinking on, listed as an accepted difference for the user to check. The real
+  image case moves to step 7, because the reference needs `jimp` for it.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 41/41 and 18 `todo`; kernel tests 1706/1706. Recording again leaves the
+  fixtures byte-identical. The user's billion-context config was not modified.
+- **Issues and follow-ups:** the plan had assumed that both extras are on in billion-context, from its docs, which are stale. Also seen: forks
+  and subagents inherit the parent's folds and are independent afterwards; `compaction` and `side_reply` requests are folded; a
+  retrieved result of 4000 tokens or more is written to a file. Two pi review rounds; fixed: unused scripted replies hidden by `todo`, branches that
+  never changed their state, an image too small to shrink, results sent for calls never received, block indexes not checked.
+
 ## 2026-12-24 · P2 step 1 · Compress, end to end
 
 - **Summary:** The model can compress its history in Claude Code through `mc serve`; the rounds are joined into one reply. State is in memory.

@@ -11,6 +11,7 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 | Forwarding, `tests/proxy.test.ts` | 16 | `npm test` | Local servers only |
 | `mc serve`, `tests/serve.test.ts` | 7 | `npm test` | Real CLI process, local servers |
 | Compression, `tests/compress.test.ts` | 14 | `npm test` | Scripted fake model |
+| Replay against billion-context, `tests/replay.test.ts` | 1 + 18 `todo` | `npm test` | Compares with recorded requests; each `todo` names its plan step |
 | The kernel's own tests, `vendor/acp-kernel/tests/` | 1706 | `npm run test:kernel` | About 5 s; not part of `npm test` |
 
 The skills carry their own tests, which `npm test` does not run: `.claude/skills/bookkeep/test_audit.py` and
@@ -30,7 +31,12 @@ spends the user's quota, so it runs only when asked. Set `MC_LIVE_UPSTREAM_PROXY
 `tests/fixtures/` holds a self-signed certificate and key for 127.0.0.1, test only. Recorded traffic contains private content and credentials: a fixture is written by hand or scrubbed, never
 a raw capture.
 
+`tests/fixtures/replay/` holds what billion-context 0.1.219 sends for the invented conversations in `tests/replay-cases.ts`. Never edit it by
+hand: `node scripts/record-replay.ts` records it again (a few seconds, no network, needs billion-context 0.1.219 installed globally) and must
+change nothing unless a case changed. Strings over 400 characters are shared through `strings.json`. An allowed difference
+needs a row in plan P2's table and a named entry in the test.
+
 ## Coverage gaps
 
-1. No comparison with billion-context's output yet (plan P2 step 2).
+1. Every replay comparison is still `todo` (plan P2 steps 3–6), and there is no case with image shrinking on (step 7).
 2. Settings code does not exist yet (M2).

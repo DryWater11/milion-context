@@ -20,6 +20,8 @@ renamed.
 | File | What it does | Main items | Spec |
 |---|---|---|---|
 | `scripts/update-kernel.ts` | Replaces `vendor/acp-kernel` with the `kernel/` folder of a billion-context tag | `--tag`, `--proxy` | [spec_build.md](spec_build.md) |
+| `scripts/record-replay.ts` | Records the installed billion-context 0.1.219 in a temporary home | — | [spec_test.md](spec_test.md) |
+| `scripts/replay-isolation.ts` | Preloaded into that billion-context: blocks every connection except to the fake model | — | [spec_test.md](spec_test.md) |
 | `scripts/kernel-resolver.ts` | Lets Node run the kernel's tests from source by trying `.ts` for a missing `.js` import | — | [spec_build.md](spec_build.md) |
 
 ## `vendor/`
@@ -38,6 +40,10 @@ renamed.
 | `tests/serve.test.ts` | Runs `mc serve` as a process: options, taken port, log content, upstream proxy, stopping | — | [forwarding.md](arch/forwarding.md) |
 | `tests/proxy.test.ts` | Forwarding against local servers: bytes, headers, streaming, cancel, errors, upstream proxy | — | [forwarding.md](arch/forwarding.md) |
 | `tests/compress.test.ts` | Folding and joined replies against a scripted fake model | — | [compression.md](arch/compression.md) |
+| `tests/replay.test.ts` | Compares our requests with billion-context's recorded ones | `pending`, `allowedDifferences` | [spec_test.md](spec_test.md) |
+| `tests/replay-cases.ts` | The invented conversations | `cases` | [spec_test.md](spec_test.md) |
+| `tests/replay-driver.ts` | Plays them as a harness against a proxy and a fake model; shared by the test and the recorder | `driver`, `normalize` | [spec_test.md](spec_test.md) |
+| `tests/fixtures/replay/` | The recorded requests | — | [spec_test.md](spec_test.md) |
 | `tests/live.ts` | Real Claude Code sessions through `mc serve`; uses the user's login | — | [spec_test.md](spec_test.md) |
 | `tests/fixtures/test-only-*.pem` | Self-signed certificate and key for 127.0.0.1, used only by tests | — | [spec_test.md](spec_test.md) |
 
