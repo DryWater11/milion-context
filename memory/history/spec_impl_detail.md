@@ -7,6 +7,15 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P3 step 5 · Session list, delete and expiry
+
+- **Summary:** Saved sessions can be listed and deleted, and expire when unused.
+- **Changes:** new `src/sessions.ts`, `tests/session-commands.test.ts`; `src/store.ts` (last use, shared folder checks), `src/proxy.ts` (expiry, requests in progress per session),
+  `src/engine/markers.ts` (fingerprints), `src/cli.ts` (`sessions`); [compression.md](../arch/compression.md). Built by pi.
+- **Decisions:** a resumed session whose folder was deleted may adopt a surviving fork's compression, because that is the ordinary fork path and harmless. Valid metadata decides the last use even beside a damaged state.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 302/304, 0 failures, 2 skipped; kernel tests 1706/1706. Two review rounds; both findings of the last were rejected.
+- **Issues and follow-ups:** a forced delete while images are being shrunk can bring the session back as a new one. The live tests were not run.
+
 ## 2026-12-24 · P3 step 4 · mc status
 
 - **Summary:** One command tells whether Claude Code here goes through the proxy, and what to do if not.

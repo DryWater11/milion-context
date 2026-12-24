@@ -1,6 +1,7 @@
 import { buildStoredPlaceholder, createInitialState, DEFAULT_CCR_CONFIG, type MessageContentStore } from '#acp-kernel';
 import { createBudget } from './budget.ts';
 import { createNudge } from './inject.ts';
+import { fingerprint } from './markers.ts';
 import { createMarks } from './marks.ts';
 import { createReceipts } from './receipt.ts';
 import { createArchive, type Write } from './restore.ts';
@@ -57,7 +58,7 @@ export function hydrate(data: Snapshot) {
   s.receipts.restore(data.receipts);
   s.nudge.restore(data.nudge);
   s.analysis.restore(data.analysis);
-  return { ...s, state, archive, emitted: new Set(emitted), measuredAt, held, chain };
+  return { ...s, state, archive, emitted: new Set(emitted.map(fingerprint)), measuredAt, held, chain };
 }
 
 export interface Candidate {

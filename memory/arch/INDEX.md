@@ -37,5 +37,5 @@ cli (mc)  ──► settings editor        web UI (M3) ──► admin API
   only the session store touches the session folders, only the config module the config files, only the log module the logs, only the settings editor its records; only the upstream client
   opens outbound connections, and only `src/lifetime.ts` calls the proxy itself.
 - **Enforced by:** import rules in `eslint.config.js` for the kernel (only `src/engine/`) and outbound connections (only
-  `src/upstream.ts`, and plain `http` in `src/lifetime.ts`), and file access (only `src/store.ts`, `src/config.ts`, `src/connect.ts` and `src/logs.ts`).
+  `src/upstream.ts`, and plain `http` in `src/lifetime.ts`), and file access (only `src/store.ts`, `src/sessions.ts`, `src/config.ts`, `src/connect.ts` and `src/logs.ts`).
   Only `src/connect.ts` may name a Claude Code settings file.

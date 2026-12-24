@@ -17,6 +17,7 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 | Compression, `tests/compress.test.ts` | 21 | `npm test` | Scripted fake model |
 | Other tools and text filter, `tests/tools.test.ts`, `filter` | 9, 13 | `npm test` | The engine directly |
 | Request parts, `tests/requests.test.ts`, `budget`, `marks`, `receipts` | 10, 9, 9, 7 | `npm test` | The engine's modules |
+| `mc sessions` and expiry, `tests/session-commands.test.ts` | 11 | `npm test` | Real CLI beside a proxy, temporary home; searches the data folder for a deleted ID |
 | Session folders, `tests/sessions.test.ts` | 34 | `npm test` | Through the proxy, in a temporary folder |
 | Large-result storage, `tests/large-results.test.ts` | 13 | `npm test` | Through the proxy, switched on |
 | Image shrinking, `tests/images.test.ts` | 10 | `npm test` | Through the proxy, switched on |

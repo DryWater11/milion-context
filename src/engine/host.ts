@@ -7,7 +7,7 @@ import { anthropicToCore, coreToAnthropic, type AnthropicRequestBody, type Anthr
 import { prepareImages, readOriginal } from './images.ts';
 import { status } from './status.ts';
 import { capture, restore, search, argumentsOf, type Write } from './restore.ts';
-import { compacted, lateMarkers, markers, strip } from './markers.ts';
+import { compacted, fingerprint, lateMarkers, markers, strip } from './markers.ts';
 import { defaults } from '../settings.ts';
 import { noOp, receipt, recovery } from './receipt.ts';
 import { inject, isOwnTool } from './inject.ts';
@@ -144,7 +144,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const previous = saved ?? (match ? adopt(msgs, match.parent, match.weak) : newSession());
     const current = compact(previous, msgs, lane === undefined);
     if (current !== previous) {
-      for (const [name, line] of lateMarkers) if (isOwnTool(name, largeResults, images)) current.emitted.add(line);
+      for (const [name, line] of lateMarkers) if (isOwnTool(name, largeResults, images)) current.emitted.add(fingerprint(line));
     }
     if (store) store.current = current;
     else sessions.set(key, current);
@@ -316,7 +316,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       }),
       feedback(results: Outcome[]) {
         const lines = stale() ? [...new Set(results.map(r => lateMarkers.get(r.call.name)!))] : markers(results, seen);
-        for (const line of lines) current.emitted.add(line);
+        for (const line of lines) current.emitted.add(fingerprint(line));
         const sigs = results.every(failed) ? results.map(signature) : [];
         const stuck = sigs.length > 0 && sigs.every(sig => failures.has(sig));
         for (const sig of sigs) failures.add(sig);

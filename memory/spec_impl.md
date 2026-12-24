@@ -6,6 +6,12 @@
 
 ## History
 
+**2026-12-24 · P3 step 5 · Session list, delete and expiry**
+- `mc sessions` lists saved sessions, `mc sessions delete` removes one, and unused sessions expire after 30 days (configurable). A session with a request in progress never expires.
+- Every conversation request now counts as use; before, a session in use could look unused.
+- After a delete the full session ID is nowhere in the data folder, logs included; for that, remembered `[ACP]` lines became fingerprints.
+- Tests 302/304 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
+
 **2026-12-24 · P3 step 4 · mc status**
 - Shows whether Claude Code in the current folder goes through the proxy, which settings file decides it, the proxy's state, the config files, and problems with advice.
 - It only reads. On the user's real setup it reports, correctly, that billion-context is connected instead.
@@ -60,12 +66,6 @@
 - A real session showed that a failed call ended the turn with an API error, as billion-context's request would; fixed.
 - billion-context's text filter could cut off a real answer; ours keeps the text when in doubt.
 - Tests 115/115 plus 4 todo, kernel tests 1706/1706, typecheck and lint clean; the live compress test passes.
-
-**2026-12-24 · P2 step 3 · Matching requests**
-- Prompt, tool list, message references, nudges, token counts, cache marks and reasoning now match billion-context's requests.
-- Six more replay cases pass; the remaining 12 are `todo` for steps 4–6. One new accepted difference: cache marks never exceed 4.
-- `decompress`, `search_context` and `acp_status` are offered but answer "not available yet" until step 4.
-- Tests 81/81 plus 12 todo, kernel tests 1706/1706, typecheck and lint clean; the live compress test passes.
 
 ## Plans
 
@@ -130,10 +130,8 @@ billion-context's sessions, changing Claude Code's own `cleanupPeriodDays`.
 - Claude Code excludes `settings.local.json` from git only when it writes the file itself. `mc on` warns when git does not ignore the file.
 
 **Steps**
-5. Session list, delete and expiry; a test searches the whole data folder, logs included, for the full session ID after a delete · two-way · blocked by: none ·
-   verify: `node --test tests/session-commands.test.ts tests/sessions.test.ts` exits 0
 6. Live acceptance in a temporary project: `mc on`, the start hook brings the proxy up before the first model request, a project value is in effect, `mc off`
-   leaves the settings file byte-identical · two-way · blocked by: 5 · verify: `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 npm run test:live`,
+   leaves the settings file byte-identical · two-way · blocked by: none · verify: `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 npm run test:live`,
    `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:kernel` all exit 0
 7. One-week trial, by the user, after `/impl` has finished steps 1–6: put `mc` on the PATH (`npm link`), set `upstreamProxy`, remove billion-context
    with its own command, run `mc on` where wanted · two-way · blocked by: 6 · verify: the user confirms a week without billion-context and without

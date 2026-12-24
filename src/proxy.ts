@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { control, reserved } from './control.ts';
 import { route, uncompressible } from './claude-code.ts';
 import { openStore, requestDirectory } from './store.ts';
+import { scheduleExpiry } from './sessions.ts';
 import { defaults, type Settings } from './settings.ts';
 import { createEngine, type Body, type Turn } from './engine/host.ts';
 import { relayMessage, relayStream } from './loop.ts';
@@ -33,6 +34,11 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     warned.add(message);
   }
   const server = createServer({ requestTimeout: 0, headersTimeout: 0, keepAliveTimeout: 0, maxHeaderSize });
+  const sessions = new Map<IncomingMessage, string>();
+  if (typeof config === 'function') server.once('listening', () => {
+    const busy = (id: string) => [...sessions.values()].includes(id);
+    server.once('close', scheduleExpiry(root, () => config('', '').sessionExpiryDays, busy, warn));
+  });
   let inFlight = 0;
   let stopping = false;
   function shutdown(res?: ServerResponse) {
@@ -108,6 +114,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       if (completed) return;
       completed = true;
       inFlight--;
+      sessions.delete(req);
       release?.();
       if (req.readableEnded) req.socket.off('close', disconnect);
       if (!res.writableFinished) cancel();
@@ -266,6 +273,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
 
     const decision = route(req.method!, requestTarget(req).split('?')[0]!, req.headers);
     if ('key' in decision) {
+      sessions.set(req, decision.session);
       if (req.headers.expect) res.writeContinue();
       converse(decision.key, decision.session, decision.agent).catch(stop);
       return;

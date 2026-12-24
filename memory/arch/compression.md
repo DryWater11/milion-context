@@ -7,7 +7,7 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 compressed: [claude-code.md](claude-code.md). Beside the host in `src/engine/`: `inject.ts` (prompt, tools, nudges), `budget.ts` (context size), `marks.ts`
 (cache marks), `receipt.ts` (what the model reads after a `compress`, and the breaker), `restore.ts` (`decompress`, search),
 `images.ts` (image shrinking), `status.ts` (`acp_status`), `markers.ts` (the `[ACP]` lines). `src/filter.ts` cleans the model's text; `session.ts` and `adoption.ts` in `src/engine/` hold a session's
-state and pass it to forks; `src/store.ts` saves it.
+state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists, deletes and expires the folders.
 
 ## Design
 
@@ -33,7 +33,7 @@ state and pass it to forks; `src/store.ts` saves it.
 - **Image shrinking** (setting `images`, off). Images are encoded before `begin`, because the engine is synchronous; `preparing` in `src/proxy.ts`
   keeps the order of a session's requests meanwhile. Only the outgoing copy changes, with a note beside it. Originals are read from the resent history.
 - **Markers.** Each of our calls shows the user an `[ACP]` text block. The harness sends it back as model text, so the exact strings we wrote are removed from
-  assistant messages before anything else runs.
+  assistant messages before anything else runs. They are remembered by length and hash only, because forks inherit them and some name another session's ID.
 - **The text filter** removes message tags and `[ACP]` lines the model imitates, from streamed text only, never from thinking or tool input.
 - A fold stays when its request fails later: it is still valid for the history the harness sends again.
 
@@ -57,6 +57,16 @@ state and pass it to forks; `src/store.ts` saves it.
   `compaction` request that still carries the old history drops nothing. The boundary replaces the live state object, so an older request that is still running keeps its own view
   and can neither change nor save the new one; its `compress` fails. A history that is only shorter (rewind, retry) drops nothing either.
 
+### Listing, deleting and expiry
+
+- **Last use** is the latest of a session and its subagents. Every conversation request counts: unchanged state still updates `meta.json`, at most once a minute. A folder without readable
+  metadata is shown as damaged and counts by its newest file.
+- `mc sessions` lists the sessions of this project, `--all` those of every project. `mc sessions delete <id>` takes a unique prefix over all projects and refuses a session used in the last hour
+  without `--force`.
+- **A delete** renames the folder to a random name in `.trash` beside `sessions/`, in one step, then removes it; the next delete or expiry finishes an interrupted removal. Links are never followed.
+- The next request of a deleted session succeeds: uncompressed, or like any fork if a surviving session shares its history.
+- **Expiry** (`sessionExpiryDays`) runs in every `mc serve` at start and daily, reads the setting each time, and skips sessions with a request in progress. A broken global config skips the run with a warning.
+
 ## Invariants
 
 - System, tools and unknown body fields are the same in every round of a request.
@@ -65,7 +75,7 @@ state and pass it to forks; `src/store.ts` saves it.
 - After a failed compress the current fold is reused: folding again could mark a nudge as shown that is never sent.
 - A round replays as call and result pairs, also when every call failed, and every request ends with a user message.
 - The model never chooses where a file is written, and no existing file is overwritten.
-- Nothing about a session is stored outside its folder. Session and agent IDs are checked before they become a path.
+- Nothing about a session is stored outside its folder: after a delete its full ID is nowhere in the data folder, logs included, except in text the user or a model wrote. Session and agent IDs are checked before they become a path.
 - The filter keeps text when in doubt: losing part of an answer is worse than showing a stray tag.
 - Our calls run only when the stop reason is `tool_use`: a reply cut off by a limit may hold half a call.
 - A failure of our own code ends the request with a 409 `invalid_request_error` and `x-should-retry: false`, or a stream error event once
@@ -89,4 +99,4 @@ state and pass it to forks; `src/store.ts` saves it.
 ## Tests
 
 `tests/compress.test.ts` with a scripted fake model; `tests/requests.test.ts`, `tests/budget.test.ts`, `tests/marks.test.ts` and
-`tests/receipts.test.ts` for the parts; `tests/tools.test.ts` for the other tools, markers and exports; `tests/filter.test.ts` for the text filter; `tests/sessions.test.ts` for the folders; `tests/large-results.test.ts` for large-result storage; `tests/images.test.ts` for images; `tests/replay.test.ts` against billion-context; `live compress in auto mode` and `live session across a proxy restart` in `tests/live.ts` with real Claude Code.
+`tests/receipts.test.ts` for the parts; `tests/tools.test.ts` for the other tools, markers and exports; `tests/filter.test.ts` for the text filter; `tests/sessions.test.ts` for the folders; `tests/session-commands.test.ts` for list, delete and expiry; `tests/large-results.test.ts` for large-result storage; `tests/images.test.ts` for images; `tests/replay.test.ts` against billion-context; `live compress in auto mode` and `live session across a proxy restart` in `tests/live.ts` with real Claude Code.

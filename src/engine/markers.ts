@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { AnthropicWireMessage } from '#acp-kernel/wire';
 import type { OwnCall } from './host.ts';
 
@@ -29,7 +30,13 @@ export function markers(results: readonly { call: OwnCall; ok: boolean; text: st
   return lines;
 }
 
+// Forks inherit these receipts. Match them exactly without saving search IDs or export paths.
+export function fingerprint(marker: string) {
+  return marker.startsWith('\n') ? `${marker.length}:${createHash('sha256').update(marker).digest('hex')}` : marker;
+}
+
 export function strip(messages: readonly AnthropicWireMessage[], emitted: ReadonlySet<string>): AnthropicWireMessage[] {
+  const lengths = new Set([...emitted].map(key => parseInt(key, 10)));
   function clean(text: string) {
     if (!emitted.size || !text.includes('[ACP]')) return text;
     // The harness may trim either edge newline. Pad for matching only, and
@@ -37,10 +44,12 @@ export function strip(messages: readonly AnthropicWireMessage[], emitted: Readon
     const padded = `\n${text}\n`;
     let from = 0, result = '';
     for (let i = 0; i >= 0; i = padded.indexOf('\n', i + 1)) {
-      for (const marker of emitted) {
-        if (!padded.startsWith(marker, i)) continue;
+      if (!padded.slice(i, i + 12).includes('[ACP]')) continue;
+      for (const length of lengths) {
+        if (padded[i + length - 1] !== '\n') continue;
+        if (!emitted.has(fingerprint(padded.slice(i, i + length)))) continue;
         result += text.slice(from, Math.max(0, i - 1));
-        from = i + marker.length - 1;
+        from = i + length - 1;
         i = from;
         break;
       }

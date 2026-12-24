@@ -7,7 +7,7 @@ renamed.
 
 | File | What it does | Main items | Spec |
 |---|---|---|---|
-| `src/cli.ts` | The `mc` command: `--version`, `on`, `off`, `status`, `config`, `start`, `stop`, and `serve` with its options, request log and stop | `serve`, `configure` | [forwarding.md](arch/forwarding.md) |
+| `src/cli.ts` | The `mc` command: `--version`, `on`, `off`, `status`, `sessions`, `config`, `start`, `stop`, and `serve` with its options, request log and stop | `serve`, `configure` | [forwarding.md](arch/forwarding.md) |
 | `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
 | `src/claude-code.ts` | Reads Claude Code's headers: which requests are compressed, and the session key | `route`, `uncompressible` | [claude-code.md](arch/claude-code.md) |
 | `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine` | [compression.md](arch/compression.md) |
@@ -21,6 +21,7 @@ renamed.
 | `src/engine/markers.ts` | Writes the visible `[ACP]` lines and removes them from later requests | `markers`, `strip` | [compression.md](arch/compression.md) |
 | `src/engine/session.ts` | A session's state, to and from plain data | `newSession`, `snapshot`, `hydrate` | [compression.md](arch/compression.md) |
 | `src/engine/adoption.ts` | Finds a fork's parent, copies its blocks, cleans up after `/compact` | `history`, `adopt`, `compact` | [compression.md](arch/compression.md) |
+| `src/sessions.ts` | `mc sessions`, session delete and expiry | `listSessions`, `deleteSession`, `scheduleExpiry` | [compression.md](arch/compression.md) |
 | `src/store.ts` | The session folders and atomic writes; a request's working directory | `openStore`, `requestDirectory`, `atomic` | [compression.md](arch/compression.md) |
 | `src/filter.ts` | Removes imitated tags and `[ACP]` lines from streamed text | `createFilter` | [compression.md](arch/compression.md) |
 | `src/loop.ts` | Joins upstream rounds into one reply, streamed or not | `relayStream`, `relayMessage` | [compression.md](arch/compression.md) |
@@ -70,6 +71,7 @@ renamed.
 | `tests/filter.test.ts` | The text filter, split at every position | — | [compression.md](arch/compression.md) |
 | `tests/images.test.ts` | Image shrinking and `acp_read_original_image` | — | [compression.md](arch/compression.md) |
 | `tests/large-results.test.ts` | Large-result storage and `acp_retrieve` | — | [compression.md](arch/compression.md) |
+| `tests/session-commands.test.ts` | Session list, delete, expiry and the search for traces | — | [compression.md](arch/compression.md) |
 | `tests/sessions.test.ts` | Session folders: restart, damage, deletion, forks, `/compact`, overlap | — | [compression.md](arch/compression.md) |
 | `tests/temp.ts` | A temporary data folder per test | `tempRoot` | [spec_test.md](spec_test.md) |
 | `tests/replay.test.ts` | Compares our requests with billion-context's recorded ones | `allowedDifferences` | [spec_test.md](spec_test.md) |
