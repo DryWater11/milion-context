@@ -35,7 +35,7 @@ export function createNudge(breaker: ReturnType<typeof createReceipts>) {
   let previous: number | undefined;
   let idle = 0, suppressedUntil = 0;
 
-  function append(messages: AnthropicWireMessage[], turn: Turn, config: Config, held = false) {
+  function append(messages: AnthropicWireMessage[], turn: Turn, config: Config, held = false, images = false) {
     const { nudge, state, tokenCount } = turn;
     if (!nudge) return messages;
     nudge.compressibleRanges = liveRanges(nudge, state);
@@ -52,7 +52,7 @@ export function createNudge(breaker: ReturnType<typeof createReceipts>) {
     const text = wanted ? renderNudgeText(nudge, undefined, undefined, 'anthropic').text : '';
     const reduced = previous !== undefined && previous !== commits;
     previous = commits;
-    if (reduced || turn.messages.some(m => isOwnTool(m.toolName, config.ccr?.enabled) || m.toolName?.startsWith('mcp__bili__'))) {
+    if (reduced || turn.messages.some(m => isOwnTool(m.toolName, config.ccr?.enabled, images) || m.toolName?.startsWith('mcp__bili__'))) {
       idle = suppressedUntil = 0;
     } else if (suppressedUntil && now >= suppressedUntil) {
       idle = suppressedUntil = 0;
@@ -100,13 +100,20 @@ const retrieve = {
     ref: { type: 'string', description: 'The stored message id to retrieve (an mNNNNN ref from an [acp-stored] placeholder).' },
   } },
 };
+const reader = {
+  name: 'acp_read_original_image',
+  description: 'Read the ORIGINAL full-resolution image of a message whose picture was downscaled before reaching you. Beside each shrunken image there is a [bili] note quoting its mNNNNN ref and both sizes — pass that ref here. The original bytes are returned as an image attached to this result. The original can be much larger than the downscaled copy, so call this only when you actually need full-resolution detail (small text, colors, pixel alignment); the downscaled version is enough for most work.',
+  input_schema: { type: 'object', properties: {
+    ref: { type: 'string', description: 'The mNNNNN message ref quoted in the [bili] downsample note beside the shrunken image.' },
+  }, required: ['ref'] },
+};
 const tools = [COMPRESS_TOOL, decompress, SEARCH_CONTEXT_TOOL, ACP_STATUS_TOOL];
 const ranged = { ...decompress, input_schema: { ...decompress.input_schema, properties: { ...decompress.input_schema.properties, ...range } } };
 const withStorage = [COMPRESS_TOOL, ranged, SEARCH_CONTEXT_TOOL, ACP_STATUS_TOOL, retrieve];
 const names = new Set<string>(tools.map(tool => tool.name));
 
-export function isOwnTool(name: unknown, storage = false): boolean {
-  return typeof name === 'string' && (names.has(name) || (storage && name === retrieve.name));
+export function isOwnTool(name: unknown, storage = false, images = false): boolean {
+  return typeof name === 'string' && (names.has(name) || (storage && name === retrieve.name) || (images && name === reader.name));
 }
 
 function withPrompt(system: AnthropicRequestBody['system']): AnthropicRequestBody['system'] {
@@ -114,12 +121,12 @@ function withPrompt(system: AnthropicRequestBody['system']): AnthropicRequestBod
   return typeof system === 'string' && system ? `${system}\n\n---\n\n${prompt}` : prompt;
 }
 
-export function inject(body: AnthropicRequestBody, storage = false): AnthropicRequestBody {
+export function inject(body: AnthropicRequestBody, storage = false, images = false): AnthropicRequestBody {
   const nameOf = (tool: unknown) => (tool as { name?: unknown } | null)?.name;
-  const kept = (body.tools ?? []).filter(tool => !isOwnTool(nameOf(tool), storage));
+  const kept = (body.tools ?? []).filter(tool => !isOwnTool(nameOf(tool), storage, images));
   const note = kept.some(tool => nameOf(tool) === 'run_code' || nameOf(tool) === 'code_run') ? exempt : '';
   const own = (storage ? withStorage : tools).map(tool => ({
     ...tool, description: tool.description + note + (tool.name === COMPRESS_TOOL.name ? attribution : ''),
   }));
-  return { ...body, system: withPrompt(body.system), tools: [...kept, ...own] };
+  return { ...body, system: withPrompt(body.system), tools: [...kept, ...own, ...(images ? [reader] : [])] };
 }

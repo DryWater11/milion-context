@@ -120,6 +120,7 @@ interface Context extends Partial<RestoreStats> {
   msgs: CoreMessage[];
   billed: number;
   body: AnthropicRequestBody;
+  images: boolean;
   analysis: ReturnType<typeof createAnalysis>;
   measuredAt?: number;
   failures?: number;
@@ -204,10 +205,10 @@ function deadSpans(refs: string[]) {
   return spans.slice(0, 8).join(', ') + (spans.length > 8 ? ` (+${spans.length - 8} more)` : '');
 }
 
-function billing({ billed, body, view, measuredAt }: Context) {
+function billing({ billed, body, view, measuredAt, images }: Context) {
   // Reference overhead includes acp_cache and the 735-character serialized
   // acp_read_original_image schema plus its comma (736 ASCII chars = 184 tokens).
-  const tools = defaultCountTokens(JSON.stringify([...(body.tools ?? []), ACP_CACHE_TOOL])) + 184;
+  const tools = defaultCountTokens(JSON.stringify([...(body.tools ?? []), ACP_CACHE_TOOL])) + (images ? 0 : 184);
   const estimate = view.reduce((s, m) => s + tokens(m), defaultCountTokens(extractSystem(body.system) ?? '') + tools);
   const age = measuredAt === undefined ? 0 : Math.round((Date.now() - measuredAt) / 60_000);
   let line = `BILLED INPUT (upstream usage): ${billed} tok`;

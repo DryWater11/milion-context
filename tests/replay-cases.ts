@@ -10,13 +10,13 @@ export interface Turn {
   restart?: boolean;
   fork?: boolean;
 }
-export interface Features { largeResults?: boolean }
+export interface Features { largeResults?: boolean; images?: boolean }
 export interface Conversation { name: string; features?: Features; history?: Message[]; turns: Turn[] }
 
 export const text = (text: string) => ({ type: 'text', text });
 const call = (name: string, input: Block = {}) => ({ type: 'tool_use', id: `toolu_${name}`, name, input });
 const bash = call('Bash', { command: 'list-crates' });
-const result = (content: string) => ({ type: 'tool_result', tool_use_id: bash.id, content });
+const result = (content: string | Block[]) => ({ type: 'tool_result', tool_use_id: bash.id, content });
 const done = [text('Inventory checked.')];
 const ask = (question: string, ...rounds: Block[][]): Turn => ({ user: [text(question)], rounds: rounds.length ? rounds : [done] });
 const fold = call('compress', { content: 'm00004–m00005 Inventory\nThe old manifest lists blue crates of pears in bay seven. All labels checked.' });
@@ -71,6 +71,8 @@ export const image = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'),
   chunk('IDAT', deflateSync(Buffer.concat([row, row, row, row]))), chunk('IEND', Buffer.alloc(0)),
 ]).toString('base64');
 
+const label = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: image } };
+
 export const cases: Conversation[] = [
   { name: 'plain', turns: [ask('List crates.', [{ type: 'thinking', thinking: '', signature: 'sig_inventory' }, bash]),
     { user: [result('seven')], rounds: [done] }, next] },
@@ -94,4 +96,9 @@ export const cases: Conversation[] = [
   { name: 'large', features: { largeResults: true }, turns: [ask('List crates.', [bash]),
     { user: [result(largeResult)], rounds: [[call('acp_retrieve', { ref: 'm00006' })], reads] },
     { user: pages.map((page, i) => ({ ...result(page), tool_use_id: reads[i]!.id })), rounds: [done] }] },
+  { name: 'image', features: { images: true }, history: [{ role: 'assistant', content: [text('Show me the label.')] }], turns: [
+    { user: [text('Compare this label with the manifest.'), label], rounds: [[bash]] },
+    { user: [result([label])], rounds: [done] },
+    ask('Check the original label.', [call('acp_read_original_image', { ref: 'm00006' })], done),
+  ] },
 ];

@@ -5,7 +5,7 @@ import { tempRoot } from './temp.ts';
 import { test } from 'node:test';
 import { createProxy } from '../src/proxy.ts';
 import { createUpstream } from '../src/upstream.ts';
-import { cases, largeResult } from './replay-cases.ts';
+import { cases, image, largeResult, type Conversation } from './replay-cases.ts';
 import { driver, fixtures, listen, normalize, type Body } from './replay-driver.ts';
 
 // P2 accepted-differences rows. Check the assumptions:
@@ -15,7 +15,7 @@ const allowedDifferences = [
   { tool: 'acp_read_original_image', row: 'Offers acp_read_original_image even when jimp is missing and nothing can be shrunk | Offered only with image shrinking on' },
   { report: 'acp_status', row: 'Reference host, SQLite storage and prompt-cache routing | Local host only' },
   { failure: 'compress', row: 'Failed-only assistant prefill | Replay the call and full user-role receipt' },
-  { receipt: 'acp_retrieve', row: "Exports a large result to a shared retrieve/ folder | To the session's own exports/ folder; a different file of that name is never overwritten" },
+  { receipt: 'acp_retrieve', row: "Exports a large result or an original image to a shared retrieve/ folder | To the session's own exports/ folder; a different file of that name is never overwritten" },
 ];
 
 function localStatus(expected: Body[]) {
@@ -57,10 +57,24 @@ function localExport(actual: Body[], expected: Body[], root: string, index: numb
   recorded.content = (recorded.content as string).replace(shared, () => local);
 }
 
-function applyAllowances(name: string, actual: Body[], expected: Body[], root: string, index: number) {
+function localImage(actual: Body[], expected: Body[], root: string, index: number) {
+  const result = (bodies: Body[]) => ((bodies[3]!.messages as Body[]).at(-1)!.content as Body[])[0]!;
+  const recorded = result(expected), text = recorded.content as string;
+  const session = `00000000-1234-4123-8123-${String(index * 2).padStart(12, '0')}`;
+  const name = /m00006-[a-f0-9]{8}\.png/.exec(text)![0];
+  const local = join(root, 'sessions', 'unknown-project', session, 'exports', name);
+  const shared = /<TEMP>\/billion-context\\retrieve\\img\\[^\\]+\\m00006-[a-f0-9]{8}\.png/;
+  assert.match(text, shared);
+  assert.equal((result(actual).content as string).split(local).length, 2);
+  assert.equal(readFileSync(local, 'base64'), image);
+  recorded.content = text.replace(shared, () => local);
+}
+
+function applyAllowances({ name, features }: Conversation, actual: Body[], expected: Body[], root: string, index: number) {
   for (const { tool, report, failure, receipt, row } of allowedDifferences) {
     if (receipt) {
       if (name === 'large') localExport(actual, expected, root, index);
+      if (name === 'image') localImage(actual, expected, root, index);
       continue;
     }
     if (failure) {
@@ -71,6 +85,7 @@ function applyAllowances(name: string, actual: Body[], expected: Body[], root: s
       if (name === 'status') localStatus(expected);
       continue;
     }
+    if (tool === 'acp_read_original_image' && features?.images) continue;
     for (const body of actual) {
       assert(!(body.tools as Body[]).some(t => t.name === tool), `unexpected local tool: ${row}`);
     }
@@ -147,7 +162,7 @@ test('replay billion-context 0.1.219', async t => {
     const expected = fixture(script.name);
     const seen = await replay.play(script, i);
     const actual = JSON.parse(JSON.stringify(seen, (_, v: unknown) => typeof v === 'string' ? normalize(v) : v)) as Body[];
-    applyAllowances(script.name, actual, expected, root, i);
+    applyAllowances(script, actual, expected, root, i);
     if (script.name === 'compress') {
       await check('compress before marker feedback', actual.slice(0, 2), expected.slice(0, 2));
     }

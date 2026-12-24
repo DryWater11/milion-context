@@ -7,6 +7,21 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P2 step 7 · Image shrinking
+
+- **Summary:** With the switch on, large images are sent smaller, and the model can read the original when it needs the detail.
+- **Changes:** new `src/engine/images.ts`, `tests/images.test.ts`, `tests/fixtures/replay/image.json`; `src/settings.ts` (`images`, false), `src/proxy.ts`,
+  `src/store.ts` (`writeImage`), `src/engine/host.ts`, `inject.ts`, `markers.ts`, `restore.ts`, `session.ts`, `status.ts`; `scripts/record-replay.ts`,
+  `tests/replay-cases.ts`, `tests/replay.test.ts`; `jimp` 1.6.1 in `package.json`. Built by pi.
+- **Decisions:** originals come from the history Claude Code resends, so nothing new is stored in the state; a read writes a local copy to the session's
+  `exports/`. Images are encoded before the session's state is touched, and requests of one session keep their order meanwhile. An image that could not be
+  read back is not shrunk. The recorder lends `jimp` to a temporary copy of billion-context; the user's install is not changed.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 181/181; kernel tests 1706/1706; live compress test passes; a real session with shrinking on
+  (image read by Claude Code, original read back, `/compact`) works. A screenshot takes about 0.3 s, a 4K image 0.5 s, once.
+- **Issues and follow-ups:** encoding blocks the proxy's only thread. A message with several images has one reference, and a read returns the first image, like
+  the reference. `npm audit` reports 29 high findings, all from one `zod` advisory (GHSA-mrhx-c7xc-m3w5) below `jimp`; it needs large untrusted option
+  lists, which we never pass; `jimp` 1.7.0 fixes it.
+
 ## 2026-12-24 · P2 step 6 · Large-result storage
 
 - **Summary:** With the switch on, large tool results are sent as a placeholder and the model fetches the original when it needs it.

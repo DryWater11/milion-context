@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { execSync, fork } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cases, image, largeResult, pages, type Features, type Message } from '../tests/replay-cases.ts';
 import { driver, fixtures, listen, normalize } from '../tests/replay-driver.ts';
 
@@ -14,16 +15,20 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { ve
 assert.equal(pkg.version, '0.1.219', 'replay requires billion-context 0.1.219');
 const home = mkdtempSync(join(tmpdir(), 'mc-replay-'));
 const config = join(home, 'config.json');
+const copy = join(home, 'reference');
+const link = join(copy, 'node_modules', 'jimp');
+let linked = false;
 
 async function start(upstream: URL, features: Features) {
-  writeFileSync(config, JSON.stringify({ compress: { modelContextLimit: 256000, maxContextLimit: '85%',
+  writeFileSync(config, JSON.stringify({ ...(features.images ? { imageRescale: true } : {}),
+    compress: { modelContextLimit: 256000, maxContextLimit: '85%',
     emergencyThresholdPercent: '97%', nudgeGrowthTokens: 60000,
     ccr: { enabled: features.largeResults ?? false } } }));
   const probe = createServer();
   const url = await listen(probe);
   await new Promise<void>(resolve => probe.close(() => resolve()));
   // Allowlist rather than inherit credentials, proxy settings or Node flags.
-  const child = fork(join(root, 'dist/index.js'), [], {
+  const child = fork(join(features.images ? copy : root, 'dist/index.js'), [], {
     cwd: home, execArgv: ['--import', new URL('./replay-isolation.ts', import.meta.url).href],
     env: {
       SystemRoot: process.env.SystemRoot, PATH: process.env.PATH,
@@ -44,6 +49,11 @@ async function start(upstream: URL, features: Features) {
 }
 
 try {
+  // The bundle imports jimp externally. Only the temporary copy can resolve it.
+  cpSync(root, copy, { recursive: true });
+  mkdirSync(join(copy, 'node_modules'), { recursive: true });
+  symlinkSync(fileURLToPath(new URL('../node_modules/jimp', import.meta.url)), link, 'junction');
+  linked = true;
   const replay = await driver(start);
   try {
     // Don't replace any fixture until the whole run succeeds: all files
@@ -68,6 +78,21 @@ try {
       }
       // A failed fold also makes a second request. Check the intended
       // effects before accepting a new baseline, not just the round counts.
+      if (script.name === 'image') {
+        const first = (bodies[0]!.messages as Message[]).at(-1)!.content;
+        const [nested] = results(1) as Message['content'][];
+        const small = first.find(b => b.type === 'image')!.source as { data: string };
+        assert(small.data.length < image.length);
+        assert.deepEqual(nested![0]!.source, small);
+        assert.match(String(first.at(-1)!.text), /1600×2.*acp_read_original_image\("m00006"\)/);
+        assert.match(String(nested![1]!.text), /1600×2.*acp_read_original_image\("m00008"\)/);
+        const [receipt, original] = (bodies[3]!.messages as Message[]).at(-1)!.content;
+        assert.deepEqual(original!.source, { type: 'base64', media_type: 'image/png', data: image });
+        const prefix = `Local copy: ${join(home, '/')}`;
+        assert(typeof receipt!.content === 'string' && receipt!.content.includes(prefix));
+        // Scrub only this recording's random home, retaining the full reference export layout.
+        receipt!.content = receipt!.content.replace(prefix, 'Local copy: <TEMP>/');
+      }
       if (script.name === 'image-off') {
         const blocks = (bodies[0]!.messages as Message[]).flatMap(m => m.content);
         const sources = blocks.filter(b => b.type === 'image').map(b => b.source);
@@ -89,7 +114,7 @@ try {
         assert.match(JSON.stringify(bodies[1]!.messages), /efficiency nudge/);
         assert.match(JSON.stringify(bodies[2]!.messages), /Context limit reached/);
       }
-      if (script.history && script.name !== 'nudges' && script.name !== 'failure') {
+      if (script.history && script.name !== 'nudges' && script.name !== 'failure' && script.name !== 'image') {
         assert.match(JSON.stringify(bodies[1]!.messages), /\[Compressed conversation section\]/, script.name);
       }
       const json = JSON.stringify(bodies, (_, value: unknown) => {
@@ -105,4 +130,7 @@ try {
     mkdirSync(fixtures, { recursive: true });
     for (const [name, json] of files) writeFileSync(new URL(`${name}.json`, fixtures), json + '\n');
   } finally { await replay.close(); }
-} finally { rmSync(home, { recursive: true, force: true, maxRetries: 3 }); }
+} finally {
+  if (linked) unlinkSync(link);
+  rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+}

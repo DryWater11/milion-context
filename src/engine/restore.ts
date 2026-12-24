@@ -163,7 +163,7 @@ function restoreRange(state: CompressionState, block: CompressionBlock, start: s
 }
 
 // image-restore.ts: Anthropic carries image blocks both directly and inside tool results.
-function images(state: CompressionState, msgs: BiliMessage[]) {
+export function images(state: CompressionState, msgs: BiliMessage[]) {
   const result: Image[] = [];
   for (const m of msgs) {
     const ref = state.messageRefs.byRaw[m.id];

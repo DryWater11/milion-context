@@ -156,6 +156,22 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
     function other(path: string) {
       try { return load(path).session; } catch (error) { warn(failure(path, error).message); }
     }
+    function writeOnce(name: string, bytes: Buffer) {
+      const dir = resolve(folder, 'exports'), path = join(dir, name);
+      checkFolder();
+      try {
+        const parent = lstatSync(dir, { throwIfNoEntry: false });
+        if (parent && !parent.isDirectory()) return;
+        if (!parent) mkdirSync(dir, { mode: 0o700 });
+        const file = lstatSync(path, { throwIfNoEntry: false });
+        if (file) return file.isFile() && readFileSync(path).equals(bytes) ? path : undefined;
+        writeFileSync(path, bytes, { mode: 0o600, flag: 'wx' });
+        return path;
+      } catch (error) {
+        if (!(error as NodeJS.ErrnoException).syscall) throw error;
+      }
+    }
+
     return {
       current: saved?.session,
       exportDir: resolve(folder, 'exports'),
@@ -216,21 +232,11 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
       },
       writeResult(ref, text) {
         if (!/^m\d+$/.test(ref)) throw new Error('Invalid message reference');
-        const dir = this.exportDir;
-        const path = join(dir, `${ref}.txt`);
-        checkFolder();
-        try {
-          const parent = lstatSync(dir, { throwIfNoEntry: false });
-          if (parent && !parent.isDirectory()) return false;
-          if (!parent) mkdirSync(dir, { mode: 0o700 });
-          const file = lstatSync(path, { throwIfNoEntry: false });
-          if (file) return file.isFile() && readFileSync(path).equals(Buffer.from(text));
-          writeFileSync(path, text, { mode: 0o600, flag: 'wx' });
-          return true;
-        } catch (error) {
-          if (!(error as NodeJS.ErrnoException).syscall) throw error;
-          return false;
-        }
+        return !!writeOnce(`${ref}.txt`, Buffer.from(text));
+      },
+      writeImage(ref, digest, mime, bytes) {
+        if (!/^m\d+$/.test(ref) || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid image name');
+        return writeOnce(`${ref}-${digest.slice(0, 8)}.${extension(mime)}`, bytes);
       },
       save(data) {
         try {

@@ -21,8 +21,9 @@ export interface Completion {
 }
 
 export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root?: string,
-  features: { largeResults?: boolean } = {}) {
-  const engine = createEngine(undefined, features.largeResults);
+  features: { largeResults?: boolean; images?: boolean } = {}) {
+  const engine = createEngine(undefined, features.largeResults, features.images);
+  const preparing = new Map<string, Promise<void>>();
   const active = new Map<string, { store: ReturnType<typeof openStore>; users: number }>();
   const warned = new Set<string>();
   function warnOnce(message: string) {
@@ -184,9 +185,26 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
         // Keep the two unvalidated header values distinct until openStore checks them.
         const id = JSON.stringify([session, agent]);
         const lane = requestClass === 'side_reply' || requestClass === 'compaction' ? requestClass : undefined;
+        // Keep request order across /compact without holding a live store over an await.
+        let project;
+        if (engine.prepareImages) {
+          const disconnected = () => completed || res.destroyed || req.socket.destroyed;
+          const previous = preparing.get(id);
+          const ready = Promise.withResolvers<void>();
+          preparing.set(id, ready.promise);
+          try {
+            await previous;
+            if (disconnected()) return;
+            project = await engine.prepareImages(body.messages, disconnected);
+          } finally {
+            ready.resolve();
+            if (preparing.get(id) === ready.promise) preparing.delete(id);
+          }
+          if (disconnected()) return;
+        }
         const live = active.get(id);
         const entry = live?.store.reuse(body, !!lane) ? live : { store: openStore(session, agent, body, warn, root), users: 0 };
-        turn = engine.begin(key, body, entry.store, lane);
+        turn = engine.begin(key, body, entry.store, lane, project);
         active.set(id, entry);
         entry.users++;
         release = () => {

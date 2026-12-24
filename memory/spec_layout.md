@@ -16,6 +16,7 @@ renamed.
 | `src/engine/marks.ts` | Keeps cache marks stable and within the limit of 4 | `createMarks` | [compression.md](arch/compression.md) |
 | `src/engine/receipt.ts` | What the model reads after a `compress`; repeat history and breaker | `createReceipts` | [compression.md](arch/compression.md) |
 | `src/engine/restore.ts` | `decompress`, search and image recovery from stored originals | `createArchive`, `capture` | [compression.md](arch/compression.md) |
+| `src/engine/images.ts` | Image shrinking and reading originals | `prepareImages`, `readOriginal` | [compression.md](arch/compression.md) |
 | `src/engine/status.ts` | The `acp_status` report | `status`, `createAnalysis` | [compression.md](arch/compression.md) |
 | `src/engine/markers.ts` | Writes the visible `[ACP]` lines and removes them from later requests | `markers`, `strip` | [compression.md](arch/compression.md) |
 | `src/engine/session.ts` | A session's state, to and from plain data | `newSession`, `snapshot`, `hydrate` | [compression.md](arch/compression.md) |
@@ -57,10 +58,11 @@ renamed.
 | `tests/receipts.test.ts` | Compress receipts, repeats and the breaker | — | [compression.md](arch/compression.md) |
 | `tests/tools.test.ts` | The other tools, markers and exports | — | [compression.md](arch/compression.md) |
 | `tests/filter.test.ts` | The text filter, split at every position | — | [compression.md](arch/compression.md) |
+| `tests/images.test.ts` | Image shrinking and `acp_read_original_image` | — | [compression.md](arch/compression.md) |
 | `tests/large-results.test.ts` | Large-result storage and `acp_retrieve` | — | [compression.md](arch/compression.md) |
 | `tests/sessions.test.ts` | Session folders: restart, damage, deletion, forks, `/compact`, overlap | — | [compression.md](arch/compression.md) |
 | `tests/temp.ts` | A temporary data folder per test | `tempRoot` | [spec_test.md](spec_test.md) |
-| `tests/replay.test.ts` | Compares our requests with billion-context's recorded ones | `pending`, `allowedDifferences` | [spec_test.md](spec_test.md) |
+| `tests/replay.test.ts` | Compares our requests with billion-context's recorded ones | `allowedDifferences` | [spec_test.md](spec_test.md) |
 | `tests/replay-cases.ts` | The invented conversations | `cases` | [spec_test.md](spec_test.md) |
 | `tests/replay-driver.ts` | Plays them as a harness against a proxy and a fake model; shared by the test and the recorder | `driver`, `normalize` | [spec_test.md](spec_test.md) |
 | `tests/fixtures/replay/` | The recorded requests | — | [spec_test.md](spec_test.md) |

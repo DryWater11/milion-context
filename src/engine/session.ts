@@ -73,4 +73,5 @@ export interface Store {
   write: Write;
   exportDir: string;
   writeResult(ref: string, text: string): boolean;
+  writeImage(ref: string, digest: string, mime: string, bytes: Buffer): string | undefined;
 }

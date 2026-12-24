@@ -15,7 +15,7 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 
 ## Dependencies
 
-No runtime dependencies. Development only, pinned by `package-lock.json`:
+One runtime dependency: `jimp` 1.6.1 (image shrinking, loaded only when used). Development only, pinned by `package-lock.json`:
 
 | Package | Installed | Constraint |
 |---|---|---|

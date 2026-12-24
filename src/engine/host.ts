@@ -4,6 +4,7 @@ import {
   hideConsumedCompressCalls, parseCompressArgs, type CoreMessage,
 } from '#acp-kernel';
 import { anthropicToCore, coreToAnthropic, type AnthropicRequestBody, type AnthropicWireMessage, type BiliMessage } from '#acp-kernel/wire';
+import { prepareImages, readOriginal } from './images.ts';
 import { status } from './status.ts';
 import { capture, restore, search, argumentsOf, type Write } from './restore.ts';
 import { compacted, lateMarkers, markers, strip } from './markers.ts';
@@ -99,7 +100,7 @@ function reasoningToDrop(msgs: ReturnType<typeof anthropicToCore>['msgs']) {
   return drop;
 }
 
-type Outcome = { call: OwnCall; ok: boolean; text: string };
+type Outcome = { call: OwnCall; ok: boolean; text: string; image?: { type: 'image'; source: unknown } };
 
 // billion-context loop/core.ts: only the first line classifies a mutating failure.
 function failed({ call, text }: Outcome) {
@@ -115,7 +116,7 @@ function signature({ call }: Outcome) {
   return `${call.name}:${json}`;
 }
 
-export function createEngine(write: Write = () => { throw new Error('No export writer'); }, largeResults = settings.largeResults) {
+export function createEngine(write: Write = () => { throw new Error('No export writer'); }, largeResults = settings.largeResults, images = settings.images) {
   const core = createCore({ timestamps: true });
   const config = defaultConfig(settings.modelContextLimit, {
     ccr: { ...DEFAULT_CCR_CONFIG, enabled: largeResults },
@@ -130,7 +131,8 @@ export function createEngine(write: Write = () => { throw new Error('No export w
   const sessions = new Map<string, ReturnType<typeof newSession>>();
 
   /** One harness request: its first upstream body, then one more for each round of our own tool calls. */
-  function begin(key: string, original: Body, store?: Store, lane?: 'side_reply' | 'compaction') {
+  function begin(key: string, original: Body, store?: Store, lane?: 'side_reply' | 'compaction',
+    project?: Awaited<ReturnType<typeof prepareImages>>) {
     const saved = store ? store.current : sessions.get(key);
     const affinity = store && (!saved || !lane) ? history(original.messages) : undefined;
     const match = store && !saved ? affinity?.match(store.parents()) : undefined;
@@ -141,7 +143,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const previous = saved ?? (match ? adopt(msgs, match.parent, match.weak) : newSession());
     const current = compact(previous, msgs, lane === undefined);
     if (current !== previous) {
-      for (const [name, line] of lateMarkers) if (isOwnTool(name, largeResults)) current.emitted.add(line);
+      for (const [name, line] of lateMarkers) if (isOwnTool(name, largeResults, images)) current.emitted.add(line);
     }
     if (store) store.current = current;
     else sessions.set(key, current);
@@ -184,12 +186,13 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const turn = fold(true);
     if (current.held) restoreStamps();
     let view = turn.messages.length ? turn.messages : msgs;
-    const common = inject(original, largeResults);
+    const common = inject(original, largeResults, images);
     const marks = current.mark(original, turn.messages, cacheControls, common.system);
     const added = new Set<unknown>();
     for (const [id, mark] of marks.cacheControls) if (!cacheControls.has(id)) added.add(mark);
-    const messages = wire.render(turn.messages, marks.cacheControls);
-    const outbound = nudge.append(messages, turn, config, current.held);
+    const render = (view: BiliMessage[]) => wire.render(project ? project(view, current.state.messageRefs.byRaw) : view, marks.cacheControls);
+    const messages = render(turn.messages);
+    const outbound = nudge.append(messages, turn, config, current.held, images);
     const body = finish({ ...common, system: marks.system, messages: outbound }, original.messages, added);
     let send = budget.sent(body);
     const member = budget.member([...new Set(msgs.flatMap(m => m.toolCallId ? [m.toolCallId] : []))]);
@@ -221,9 +224,13 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     function execute(call: OwnCall) {
       if (call.name === 'compress') return compress(call);
       const args = argumentsOf(call.json);
+      if (images && call.name === 'acp_read_original_image') {
+        if (stale()) return { ok: false, text: '[acp_read_original_image FAILED: history was compacted meanwhile.]' };
+        return readOriginal(args, current.state, msgs, store);
+      }
       if (largeResults && call.name === 'acp_retrieve') return retrieve(args);
       if (call.name === 'acp_status') return status(args, {
-        core, config, state: current.state, view, msgs, billed: budget.status(), body, analysis: current.analysis,
+        core, config, state: current.state, view, msgs, billed: budget.status(), body, images, analysis: current.analysis,
         measuredAt: current.measuredAt || undefined, ...current.archive, contentStore: content(), ...receipts.breaker(),
       });
       if (call.name === 'search_context') {
@@ -289,7 +296,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
 
     return {
       body,
-      isOwnTool: (name: unknown) => isOwnTool(name, largeResults),
+      isOwnTool: (name: unknown) => isOwnTool(name, largeResults, images),
       /** Only the initial request can carry the nudge, never a loop retry. */
       response(status: number) {
         if (status >= 400 && status < 500 && outbound !== messages) {
@@ -324,11 +331,11 @@ export function createEngine(write: Write = () => { throw new Error('No export w
         // Even failures need a user-role tool result: an assistant receipt is a rejected prefill.
         const source: AnthropicWireMessage[] = [];
         if (prose.length) source.push({ role: 'assistant', content: prose } as AnthropicWireMessage);
-        for (const { call, text } of results) {
+        for (const { call, text, image } of results) {
           const tool = content.find(b => b.type === 'tool_use' && b.id === call.id);
           if (!tool) throw new Error(`Missing tool call ${call.id}`);
           source.push({ role: 'assistant', content: [tool] } as AnthropicWireMessage,
-            { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: text }] });
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: text }, ...(image ? [image] : [])] });
         }
         const round = anthropicToCore({ messages: source }).msgs.map(message => ({ ...message, id: `mc_loop_${nextRecord++}` }));
         wire.remember(source, round);
@@ -343,7 +350,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
           budget.materialized();
           save();
         }
-        const rebuilt = wire.render([...view, ...records], marks.cacheControls);
+        const rebuilt = render([...view, ...records]);
         const next = finish({ ...body, messages: rebuilt }, original.messages, added);
         send = budget.sent(next, true);
         return next;
@@ -355,7 +362,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       blocks: () => activeBlocks(current.state).length,
     };
   }
-  return { begin };
+  return { begin, prepareImages: images ? prepareImages : undefined };
 }
 
 export type Engine = ReturnType<typeof createEngine>;

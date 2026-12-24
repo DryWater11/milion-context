@@ -1,7 +1,7 @@
 import type { AnthropicWireMessage } from '#acp-kernel/wire';
 import type { OwnCall } from './host.ts';
 
-const icons = new Map([['compress', '📦'], ['decompress', '📤'], ['search_context', '🔍'], ['acp_status', '📊'], ['acp_retrieve', '📦']]);
+const icons = new Map([['compress', '📦'], ['decompress', '📤'], ['search_context', '🔍'], ['acp_status', '📊'], ['acp_retrieve', '📦'], ['acp_read_original_image', '📦']]);
 
 // A late reply may be appended to the new history. Reserve exact, fixed
 // receipts at the boundary so stripping never needs a write by an old turn.

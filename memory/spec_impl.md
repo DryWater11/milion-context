@@ -6,6 +6,12 @@
 
 ## History
 
+**2026-12-24 · P2 step 7 · Image shrinking**
+- Off by default. When on, PNG, JPEG and BMP images above 1600 px or 100 KB go upstream smaller, with a note; `acp_read_original_image` returns the original.
+- `jimp` 1.6.1 is the first runtime dependency, loaded only when an image qualifies.
+- New replay case `image`, recorded from a temporary copy of billion-context. One new accepted difference: images in protected messages stay as they are.
+- Tests 181/181, kernel tests 1706/1706, typecheck and lint clean; the live compress test and a real session with shrinking on pass.
+
 **2026-12-24 · P2 step 6 · Large-result storage**
 - Off by default. When on, tool results of about 4000 tokens or more are replaced by a short placeholder, and `acp_retrieve` returns the original.
 - Originals live in the session's `state.json`; retrieved large ones go to its `exports/`. `decompress` can restore part of a block.
@@ -57,11 +63,6 @@
 - `src/proxy.ts` and `src/upstream.ts` forward requests and replies unchanged, through the upstream proxy when set.
 - Lint rules now hold the kernel and outbound seams.
 - Tests 19/19, kernel tests 1706/1706, typecheck and lint clean. Trailers and 1xx replies other than 100 are not forwarded.
-
-**2026-12-24 · P1 step 1 · Vendored kernel**
-- billion-context's kernel 0.0.223 is copied unmodified into `vendor/acp-kernel` and compiled by `npm ci`;
-  `scripts/update-kernel.ts` replaces it from a tag.
-- Git tree hash equals upstream's; kernel tests 1706/1706, own tests 3/3, typecheck and lint clean.
 
 ## Plans
 
@@ -120,7 +121,8 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 | Tries only the closest session as the parent of a fork whose recent history changed | Tries every saved session and takes the longest match |
 | After `/compact`, a block stays when any of its messages is still present | It stays only when all of them are |
 | Overlapping requests: the reply that ends last sets the context size | Only the newest request's reply does |
-| Exports a large result to a shared `retrieve/` folder | To the session's own `exports/` folder; a different file of that name is never overwritten |
+| Exports a large result or an original image to a shared `retrieve/` folder | To the session's own `exports/` folder; a different file of that name is never overwritten |
+| Shrinks an image in a protected message, whose note then names a reference that cannot be read | Sent unshrunk |
 | A range restore called together with a harness tool is delivered late, in some later loop round | Not delivered, like the result of every other own tool in such a reply |
 
 **Facts, 2026-12-24.** Source: tag v0.1.219 of `github.com/ranxianglei/billion-context`.
@@ -134,11 +136,8 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 - Claude Code puts `system` messages inside `messages` and moves its `cache_control` marks each turn.
 
 **Steps**
-7. Image shrinking and `acp_read_original_image`, off by default; adds its replay case, recorded with the feature on and `jimp` available
-   to a copy of billion-context, never to the user's install · two-way · blocked by: none · verify: `node --test tests/replay.test.ts tests/images.test.ts` exits 0 with no
-   `todo` left
 8. Live acceptance: in one real session the model compresses, decompresses and searches; the proxy restarts; after `claude --resume` the
-   compressed history is still in effect; a damaged state file shows its error once, without retries · two-way · blocked by: 7 · verify:
+   compressed history is still in effect; a damaged state file shows its error once, without retries · two-way · blocked by: none · verify:
    `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 npm run test:live`, `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:kernel` all exit 0
 
 **Done when.** M1's acceptance criteria hold, no replay case is `todo`, and every allowed difference is in the table above.
