@@ -11,16 +11,26 @@ const safe = (id: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(id) && !/^(con|prn|au
 
 function projectOf(body: Body) {
   const prompts = [body.system, ...body.messages.filter(m => m.role === 'system').map(m => m.content)];
-  for (const prompt of prompts) {
+  const field = /^[ \t]*(?:-[ \t]*)?(?:(primary[ \t]+)?working directory|cwd):[ \t]*([^\r\n<]+)$/gim;
+  let cwd = '';
+  promptsLoop: for (const prompt of prompts) {
     for (const part of Array.isArray(prompt) ? prompt : [prompt]) {
       const text = typeof part === 'string' ? part : part?.type === 'text' ? part.text : '';
-      const cwd = /\b(?:working directory|cwd):[ \t]*([^\r\n<]+)/i.exec(text)?.[1]?.trim();
-      if (!cwd) continue;
-      const label = win32.basename(cwd).replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'root';
-      return { project: `${label}-${hash(cwd).slice(0, 16)}`, cwd };
+      for (const [, primary, value] of text.matchAll(field)) {
+        const path = value!.trim();
+        // win32 also recognizes absolute POSIX paths.
+        if (!win32.isAbsolute(path)) continue;
+        if (primary) {
+          cwd = path;
+          break promptsLoop;
+        }
+        cwd ||= path;
+      }
     }
   }
-  return { project: 'unknown-project', cwd: '' };
+  if (!cwd) return { project: 'unknown-project', cwd };
+  const label = win32.basename(cwd).replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'root';
+  return { project: `${label}-${hash(cwd).slice(0, 16)}`, cwd };
 }
 
 function directory(path: string) {
@@ -35,7 +45,7 @@ function directories(path: string) {
 
 const temporary = /^\.(?:initial|state|meta)-[\da-f-]{36}\.tmp$/;
 
-function atomic(path: string, body: string | Buffer, kind = 'meta', beforeRename?: () => void) {
+export function atomic(path: string, body: string | Buffer, kind = 'meta', beforeRename?: () => void) {
   const tmp = join(dirname(path), `.${kind}-${randomUUID()}.tmp`);
   try {
     writeFileSync(tmp, body, { mode: 0o600, flag: 'wx', flush: true });
@@ -101,8 +111,33 @@ function failure(folder: string, error: unknown) {
   return new Error(`${String(error)} in ${folder}. Retry, or delete the session folder.`);
 }
 
+const dataRoot = join(homedir(), '.local', 'share', 'milion-context');
+
+function locate(projects: string[], id: string) {
+  for (const p of projects) {
+    const path = join(p, id);
+    if (directory(path)) return path;
+  }
+}
+
+export function requestDirectory(sessionId: string, agentId: string | undefined, body: Body, root = dataRoot) {
+  const { cwd } = projectOf(body);
+  if (cwd) return cwd;
+  if (!safe(sessionId) || (agentId !== undefined && !safe(agentId))) throw new Error('Invalid session or agent ID');
+  const parent = locate(directories(join(root, 'sessions')), sessionId);
+  if (!parent) return '';
+  if (agentId && directory(join(parent, 'agents'))) {
+    const folder = join(parent, 'agents', agentId);
+    if (directory(folder) && !inspect(folder).empty) {
+      const saved = metadata(folder).cwd;
+      if (saved) return saved;
+    }
+  }
+  return inspect(parent).empty ? '' : metadata(parent).cwd;
+}
+
 export function openStore(sessionId: string, agentId: string | undefined, body: Body, warn: (message: string) => void,
-  root = join(homedir(), '.local', 'share', 'milion-context')): Store & { reuse(body: Body, side: boolean): boolean } {
+  root = dataRoot): Store & { reuse(body: Body, side: boolean): boolean } {
   if (!safe(sessionId) || (agentId !== undefined && !safe(agentId))) throw new Error('Invalid session or agent ID');
   const base = join(root, 'sessions');
   const { project, cwd } = projectOf(body);
@@ -110,13 +145,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
   try {
     const projects = directories(base);
     directory(join(base, project));
-    function locate(id: string) {
-      for (const p of projects) {
-        const path = join(p, id);
-        if (directory(path)) return path;
-      }
-    }
-    const parent = locate(sessionId);
+    const parent = locate(projects, sessionId);
     if (parent) folder = parent;
     if (agentId) {
       directory(join(folder, 'agents'));
@@ -140,7 +169,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
     }
     const created = meta?.created ?? new Date().toISOString();
     let lastMeta = meta;
-    let model = String(body.model ?? ''), workingDirectory = meta?.cwd || cwd;
+    let model = String(body.model ?? ''), workingDirectory = cwd || meta?.cwd || '';
     // A failed save or deletion retires this entire group of overlapping
     // requests. Late replies must never publish its in-memory changes.
     let retired = false;
@@ -181,7 +210,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
           checkState();
           if (!side) {
             model = String(next.model ?? '');
-            workingDirectory ||= projectOf(next).cwd;
+            workingDirectory = projectOf(next).cwd || workingDirectory;
           }
           return true;
         } catch (error) {
@@ -211,7 +240,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
         const [session, agent, extra] = id.split('/');
         if (!session || !safe(session) || (agent !== undefined && !safe(agent)) || extra !== undefined) return;
         try {
-          let path = locate(session);
+          let path = locate(projects, session);
           if (!path) return;
           if (agent) {
             const agents = join(path, 'agents');

@@ -1,9 +1,13 @@
-/** Built-in defaults until M2 adds the config file: the user's billion-context values. */
-export const settings = {
+export const defaults = {
+  port: 17980,
+  upstreamProxy: undefined as string | undefined,
+  sessionExpiryDays: 30,
+  modelContextLimit: 256_000,
+  maxContextPercent: 85,
+  emergencyPercent: 97,
+  nudgeGrowthTokens: 60_000,
   largeResults: false,
   images: false,
-  modelContextLimit: 256_000,
-  maxContextPct: 0.85,
-  emergencyPct: 0.97,
-  nudgeGrowthTokens: 60_000,
 };
+
+export type Settings = typeof defaults;

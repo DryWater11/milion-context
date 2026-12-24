@@ -3,7 +3,7 @@
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
 **Where.** `src/engine/host.ts` (the engine host), `src/loop.ts` (joins upstream rounds into one reply),
-`src/claude-code.ts` (which requests take part), `converse` in `src/proxy.ts`. Defaults: `src/settings.ts`. Which requests are
+`src/claude-code.ts` (which requests take part), `converse` in `src/proxy.ts`. Settings: [config.md](config.md). Which requests are
 compressed: [claude-code.md](claude-code.md). Beside the host in `src/engine/`: `inject.ts` (prompt, tools, nudges), `budget.ts` (context size), `marks.ts`
 (cache marks), `receipt.ts` (what the model reads after a `compress`, and the breaker), `restore.ts` (`decompress`, search),
 `images.ts` (image shrinking), `status.ts` (`acp_status`), `markers.ts` (the `[ACP]` lines). `src/filter.ts` cleans the model's text; `session.ts` and `adoption.ts` in `src/engine/` hold a session's
@@ -27,10 +27,10 @@ state and pass it to forks; `src/store.ts` saves it.
 - **Nudges** are a trailing user message in the request only. A nudged request answered with a 4xx takes back the "shown" stamps and holds nudges
   until a request succeeds.
 - **`decompress` returns a copy**; the block stays folded. Long content, images and `toFile` go to a new file in the session's `exports/`.
-- **Large-result storage** (`largeResults` in `src/settings.ts`, off). Tool results of 4000 tokens or more are sent as an `[acp-stored …]` placeholder;
+- **Large-result storage** (setting `largeResults`, off). Tool results of 4000 tokens or more are sent as an `[acp-stored …]` placeholder;
   the kernel's content store holds the originals in `state.json`, saved before the placeholder goes upstream. `acp_retrieve` is offered only
   while it is on. Switched off again, the originals are sent and stored ones are kept.
-- **Image shrinking** (`images` in `src/settings.ts`, off). Images are encoded before `begin`, because the engine is synchronous; `preparing` in `src/proxy.ts`
+- **Image shrinking** (setting `images`, off). Images are encoded before `begin`, because the engine is synchronous; `preparing` in `src/proxy.ts`
   keeps the order of a session's requests meanwhile. Only the outgoing copy changes, with a note beside it. Originals are read from the resent history.
 - **Markers.** Each of our calls shows the user an `[ACP]` text block. The harness sends it back as model text, so the exact strings we wrote are removed from
   assistant messages before anything else runs.

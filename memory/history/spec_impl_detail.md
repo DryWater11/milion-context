@@ -7,6 +7,19 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P3 step 1 · Scoped config
+
+- **Summary:** Settings can be set globally and per project, also per model, and take effect on the next request.
+- **Changes:** new `src/config.ts`, `tests/config.test.ts`; `src/settings.ts` (defaults only), `src/cli.ts` (`mc config`; `mc serve` reads the global file), `src/proxy.ts`
+  and `src/engine/host.ts` (settings per request), `src/store.ts` (`requestDirectory`, stricter `projectOf`), `eslint.config.js`, `tests/serve.test.ts`; new
+  [config.md](../arch/config.md). Built by pi.
+- **Decisions:** in a linked worktree the search continues from the main checkout, not from the folder above the worktree. A new project file goes to the git root, or the
+  current directory outside git. `mc config` usage errors exit 2, other failures 1. No lock for edits at the same moment: one user, by hand, and a lost edit is
+  visible. A session's saved directory now follows the request's.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 196/197, 0 failures, 1 skipped; kernel tests 1706/1706. Four review rounds, the fourth approved by the user; its
+  one finding (worktrees of a bare repository) is fixed and was checked by the main thread only.
+- **Issues and follow-ups:** open: writing through a symbolic link is untested here (Windows refuses to create file links, `EPERM`). The live tests were not run.
+
 ## 2026-12-24 · P2 step 8 · Live acceptance, M1 complete
 
 - **Summary:** Compression works in a real Claude Code session and survives a proxy restart and `claude --resume`. Plan P2 and milestone M1 are done.

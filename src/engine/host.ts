@@ -8,7 +8,7 @@ import { prepareImages, readOriginal } from './images.ts';
 import { status } from './status.ts';
 import { capture, restore, search, argumentsOf, type Write } from './restore.ts';
 import { compacted, lateMarkers, markers, strip } from './markers.ts';
-import { settings } from '../settings.ts';
+import { defaults } from '../settings.ts';
 import { noOp, receipt, recovery } from './receipt.ts';
 import { inject, isOwnTool } from './inject.ts';
 import { finish } from './marks.ts';
@@ -116,23 +116,24 @@ function signature({ call }: Outcome) {
   return `${call.name}:${json}`;
 }
 
-export function createEngine(write: Write = () => { throw new Error('No export writer'); }, largeResults = settings.largeResults, images = settings.images) {
+export function createEngine(write: Write = () => { throw new Error('No export writer'); }) {
   const core = createCore({ timestamps: true });
-  const config = defaultConfig(settings.modelContextLimit, {
-    ccr: { ...DEFAULT_CCR_CONFIG, enabled: largeResults },
-    nudge: {
-      ...defaultConfig(settings.modelContextLimit).nudge,
-      maxContextLimitPct: settings.maxContextPct,
-      emergencyThresholdPct: settings.emergencyPct,
-      growthFloor: settings.nudgeGrowthTokens,
-      growthCap: settings.nudgeGrowthTokens,
-    },
-  });
   const sessions = new Map<string, ReturnType<typeof newSession>>();
 
   /** One harness request: its first upstream body, then one more for each round of our own tool calls. */
   function begin(key: string, original: Body, store?: Store, lane?: 'side_reply' | 'compaction',
-    project?: Awaited<ReturnType<typeof prepareImages>>) {
+    project?: Awaited<ReturnType<typeof prepareImages>>, settings = defaults) {
+    const { largeResults, images, modelContextLimit, nudgeGrowthTokens } = settings;
+    const config = defaultConfig(modelContextLimit, {
+      ccr: { ...DEFAULT_CCR_CONFIG, enabled: largeResults },
+      nudge: {
+        ...defaultConfig(modelContextLimit).nudge,
+        maxContextLimitPct: settings.maxContextPercent / 100,
+        emergencyThresholdPct: settings.emergencyPercent / 100,
+        growthFloor: nudgeGrowthTokens,
+        growthCap: nudgeGrowthTokens,
+      },
+    });
     const saved = store ? store.current : sessions.get(key);
     const affinity = store && (!saved || !lane) ? history(original.messages) : undefined;
     const match = store && !saved ? affinity?.match(store.parents()) : undefined;
@@ -362,7 +363,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       blocks: () => activeBlocks(current.state).length,
     };
   }
-  return { begin, prepareImages: images ? prepareImages : undefined };
+  return { begin, prepareImages };
 }
 
 export type Engine = ReturnType<typeof createEngine>;

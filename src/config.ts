@@ -1,0 +1,190 @@
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { defaults, type Settings } from './settings.ts';
+import { atomic } from './store.ts';
+
+export class UsageError extends Error {}
+
+const globalOnly = ['port', 'upstreamProxy', 'sessionExpiryDays'];
+const perModel = ['modelContextLimit', 'maxContextPercent', 'emergencyPercent', 'nudgeGrowthTokens'];
+const projectName = '.milion-context.json';
+type Fields = Record<string, unknown>;
+type FileConfig = Partial<Settings> & { models?: Record<string, Partial<Settings>> };
+
+function mainCheckout(gitFile: string) {
+  const target = /^gitdir:\s*(.+)$/i.exec(readFileSync(gitFile, 'utf8').trim())?.[1];
+  if (!target) return;
+  const git = resolve(dirname(gitFile), target), common = join(git, 'commondir');
+  if (!statSync(common, { throwIfNoEntry: false })) return;
+  const directory = resolve(git, readFileSync(common, 'utf8').trim());
+  if (basename(directory) === '.git') return dirname(directory);
+}
+
+function projectFile(cwd: string) {
+  let root: string | undefined;
+  let dir = resolve(cwd);
+  for (;;) {
+    const path = join(dir, projectName);
+    if (lstatSync(path, { throwIfNoEntry: false })) return path;
+    if (!root) {
+      const git = join(dir, '.git');
+      const stat = statSync(git, { throwIfNoEntry: false });
+      if (stat?.isFile()) {
+        const main = mainCheckout(git);
+        if (main) {
+          root = main;
+          dir = main;
+          continue;
+        }
+      }
+      if (stat) root = dir;
+    }
+    if (dir === dirname(dir)) return join(root ?? cwd, projectName);
+    dir = dirname(dir);
+  }
+}
+
+function object(value: unknown): value is Fields {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function scope(key: string, global: boolean, model: boolean) {
+  if (!Object.hasOwn(defaults, key)) return 'unknown key';
+  if (!global && globalOnly.includes(key)) return 'global only; use --global';
+  if (model && !perModel.includes(key)) return 'not a per-model setting';
+}
+
+function invalid(key: string, value: unknown) {
+  if (key === 'upstreamProxy') {
+    const url = typeof value === 'string' && URL.parse(value);
+    if (url && ['http:', 'https:'].includes(url.protocol)) {
+      try {
+        decodeURIComponent(url.username);
+        decodeURIComponent(url.password);
+        return;
+      } catch { /* Invalid escaped credentials. */ }
+    }
+    return 'expected an HTTP or HTTPS URL';
+  }
+  if (key === 'images' || key === 'largeResults') return typeof value === 'boolean' ? undefined : 'expected a boolean';
+  if (key.endsWith('Percent')) return typeof value === 'number' && value >= 1 && value <= 100 ? undefined : 'expected 1 to 100';
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) return 'expected a positive integer';
+  if (key === 'port' && value > 65535) return 'expected a port from 1 to 65535';
+}
+
+function validate(path: string, data: Fields, global: boolean): FileConfig {
+  function check(fields: Fields, prefix = '') {
+    for (const [key, value] of Object.entries(fields)) {
+      if (!prefix && key === 'models') {
+        if (!object(value)) throw new Error(`${path}: models: expected an object`);
+        for (const [model, settings] of Object.entries(value)) {
+          if (!model || !object(settings)) throw new Error(`${path}: models.${model}: expected a model key and object`);
+          check(settings, `models.${model}.`);
+        }
+      } else {
+        const problem = scope(key, global, !!prefix) ?? invalid(key, value);
+        if (problem) throw new Error(`${path}: ${prefix}${key}: ${problem}`);
+      }
+    }
+  }
+  check(data);
+  return data;
+}
+
+function read(path: string) {
+  if (!lstatSync(path, { throwIfNoEntry: false })) return {};
+  const bytes = readFileSync(path);
+  let raw: string;
+  try { raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { throw new Error(`${path}: root: invalid UTF-8`); }
+  let data: unknown;
+  // JSON.parse errors can quote credentials from the file.
+  try { data = JSON.parse(raw); } catch { throw new Error(`${path}: root: invalid JSON`); }
+  if (!object(data)) throw new Error(`${path}: root: expected an object`);
+  return data;
+}
+
+function display(value: Settings[keyof Settings]) {
+  if (typeof value !== 'string') return String(value ?? 'none');
+  const url = new URL(value);
+  if (url.password) url.password = '***';
+  return url.href;
+}
+
+export function createConfig(home = homedir()) {
+  const globalPath = join(home, '.config', 'milion-context', 'config.json');
+  function effective(cwd?: string, model = '') {
+    const settings = { ...defaults };
+    const sources = new Map<string, string>();
+    const rules = new Map<string, FileConfig['models']>();
+    function apply(path: string, global: boolean) {
+      const { models, ...base } = validate(path, read(path), global);
+      Object.assign(settings, base);
+      for (const key of Object.keys(base)) sources.set(key, path);
+      if (!models) return;
+      rules.set(path, models);
+      // Overlay shortest first so a longer match overrides only the keys it sets.
+      const matches = Object.keys(models).filter(key => model.includes(key)).sort((a, b) => a.length - b.length);
+      for (const match of matches) {
+        const values = models[match]!;
+        Object.assign(settings, values);
+        for (const key of Object.keys(values)) sources.set(key, `${path} (model ${match})`);
+      }
+    }
+    apply(globalPath, true);
+    if (cwd) apply(projectFile(cwd), false);
+    return { settings, sources, rules };
+  }
+  function edit(cwd: string, key: string, value: string | undefined, global: boolean, model?: string) {
+    const path = global ? globalPath : projectFile(cwd);
+    const problem = key === 'models' && model === undefined ? undefined : scope(key, global, model !== undefined);
+    if (problem) throw new UsageError(`${path}: ${key}: ${problem}`);
+    const data = read(path);
+    function change(fields: Fields) {
+      if (value === undefined) delete fields[key];
+      else if (key === 'upstreamProxy') fields[key] = value;
+      else {
+        try { fields[key] = JSON.parse(value) as unknown; } catch { throw new UsageError(`${path}: ${key}: invalid value`); }
+      }
+      if (value !== undefined && key !== 'models') {
+        const problem = invalid(key, fields[key]);
+        if (problem) throw new UsageError(`${path}: ${key}: ${problem}`);
+      }
+    }
+    if (model === undefined) change(data);
+    else {
+      const models = data.models === undefined ? {} : data.models;
+      if (!object(models)) throw new Error(`${path}: models: expected an object`);
+      const entry = Object.hasOwn(models, model) ? models[model] : {};
+      if (!object(entry)) throw new Error(`${path}: models.${model}: expected an object`);
+      change(entry);
+      if (Object.keys(entry).length) data.models = { ...models, [model]: entry };
+      else {
+        delete models[model];
+        if (!Object.keys(models).length) delete data.models;
+      }
+    }
+    validate(path, data, global);
+    try {
+      // Rename beside the target, not over a link to a dotfiles checkout.
+      const target = lstatSync(path, { throwIfNoEntry: false }) ? realpathSync(path) : path;
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      atomic(target, JSON.stringify(data, null, 2) + '\n', 'config');
+    } catch (error) {
+      throw new Error(`${path}: cannot write config (${(error as NodeJS.ErrnoException).code ?? 'unknown error'})`, { cause: error });
+    }
+  }
+  return {
+    global: () => effective().settings,
+    resolve: (cwd: string, model: string) => effective(cwd, model).settings,
+    show(cwd: string, model?: string) {
+      const { settings, sources, rules } = effective(cwd, model);
+      const lines = Object.entries(settings).map(([key, value]) => `${key}: ${display(value)}  [${sources.get(key) ?? 'default'}]`);
+      if (!rules.size) lines.push('models: none  [default]');
+      for (const [path, models] of rules) lines.push(`models: ${JSON.stringify(models)}  [${path}]`);
+      return lines.join('\n');
+    },
+    edit,
+  };
+}

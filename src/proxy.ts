@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { route, uncompressible } from './claude-code.ts';
-import { openStore } from './store.ts';
+import { openStore, requestDirectory } from './store.ts';
+import { defaults, type Settings } from './settings.ts';
 import { createEngine, type Body, type Turn } from './engine/host.ts';
 import { relayMessage, relayStream } from './loop.ts';
 import { forwardedHeaders, maxHeaderSize, requestTarget, type Upstream } from './upstream.ts';
@@ -21,8 +22,8 @@ export interface Completion {
 }
 
 export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root?: string,
-  features: { largeResults?: boolean; images?: boolean } = {}) {
-  const engine = createEngine(undefined, features.largeResults, features.images);
+  config: Partial<Settings> | ((cwd: string, model: string) => Settings) = {}) {
+  const engine = createEngine();
   const preparing = new Map<string, Promise<void>>();
   const active = new Map<string, { store: ReturnType<typeof openStore>; users: number }>();
   const warned = new Set<string>();
@@ -187,25 +188,28 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
         const id = JSON.stringify([session, agent]);
         const lane = requestClass === 'side_reply' || requestClass === 'compaction' ? requestClass : undefined;
         // Keep request order across /compact without holding a live store over an await.
-        let project;
-        if (engine.prepareImages) {
-          const disconnected = () => completed || res.destroyed || req.socket.destroyed;
-          const previous = preparing.get(id);
-          const ready = Promise.withResolvers<void>();
-          preparing.set(id, ready.promise);
-          try {
-            await previous;
-            if (disconnected()) return;
-            project = await engine.prepareImages(body.messages, disconnected);
-          } finally {
-            ready.resolve();
-            if (preparing.get(id) === ready.promise) preparing.delete(id);
-          }
+        const disconnected = () => completed || res.destroyed || req.socket.destroyed;
+        const previous = preparing.get(id);
+        const ready = Promise.withResolvers<void>();
+        preparing.set(id, ready.promise);
+        let project, settings;
+        try {
+          if (previous) await previous;
           if (disconnected()) return;
+          if (typeof config === 'function') {
+            const cwd = requestDirectory(session, agent, body, root);
+            if (!cwd) warnOnce('No working directory; using global config only.');
+            settings = config(cwd, String(body.model ?? ''));
+          } else settings = { ...defaults, ...config };
+          if (settings.images) project = await engine.prepareImages(body.messages, disconnected);
+        } finally {
+          ready.resolve();
+          if (preparing.get(id) === ready.promise) preparing.delete(id);
         }
+        if (disconnected()) return;
         const live = active.get(id);
         const entry = live?.store.reuse(body, !!lane) ? live : { store: openStore(session, agent, body, warn, root), users: 0 };
-        turn = engine.begin(key, body, entry.store, lane, project);
+        turn = engine.begin(key, body, entry.store, lane, project, settings);
         active.set(id, entry);
         entry.users++;
         release = () => {

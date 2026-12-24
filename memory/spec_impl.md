@@ -6,6 +6,12 @@
 
 ## History
 
+**2026-12-24 · P3 step 1 · Scoped config**
+- Settings come from a global and a project JSON file, also per model, resolved for every request; `mc config` shows and edits them.
+- Two projects in one proxy keep their own settings while their requests overlap. A broken file stops only the requests it applies to.
+- The working directory is read more strictly, because it now also selects the config.
+- Tests 196/197 with 1 skipped (Windows refuses to create a file link), kernel tests 1706/1706, typecheck and lint clean.
+
 **2026-12-24 · P2 step 8 · Live acceptance, M1 complete**
 - One real Claude Code session compresses, searches and decompresses through `mc serve`; after a proxy restart, `claude --resume` still sends the summary, not the file.
 - Our own failure now answers 409 with `x-should-retry: false`: after a 400, Claude Code 2.1.354 sent 12 more variants of the request.
@@ -59,11 +65,6 @@
 - Real Claude Code sessions with streaming, a tool, a subagent and auto mode pass through `mc serve` (`npm run test:live`, 22 s).
 - Auto mode's server-side review gets through: requested and answered in both `main` requests of a probe session.
 - Tests 26/26, kernel tests 1706/1706, typecheck and lint clean. The user confirmed the interactive check.
-
-**2026-12-24 · P1 step 3 · mc serve**
-- `mc serve [--port] [--upstream] [--upstream-proxy]` runs the proxy on 127.0.0.1:17980, with one JSON line per request.
-- A taken port exits 1; Ctrl+C exits within about a second, even with a stalled upstream proxy.
-- Tests 26/26, kernel tests 1706/1706, typecheck and lint clean. A real Ctrl+C in a terminal is not tested.
 
 ## Plans
 
@@ -126,13 +127,9 @@ billion-context's sessions, changing Claude Code's own `cleanupPeriodDays`.
 - The first prompt is sent after the synchronous `SessionStart` hooks finish. A background process must have its output redirected, or the hook takes up to 10 s
   longer. Exit code 2 shows stderr to the user, and the session goes on.
 - Claude Code excludes `settings.local.json` from git only when it writes the file itself. `mc on` warns when git does not ignore the file.
-- Today `createEngine` in `src/engine/host.ts` builds one config for the whole proxy, and `eslint.config.js` allows file access only in `src/store.ts`.
 
 **Steps**
-1. Scoped config: a config module, `mc config` with `set` and `unset`, and the engine taking its settings per request, tested with two projects at the same time;
-   `mc serve` reads `port` and `upstreamProxy`, and its options override them · one-way · blocked by: none ·
-   verify: `node --test tests/config.test.ts tests/serve.test.ts tests/replay.test.ts` exits 0
-2. Proxy lifetime: `/_mc/`, `mc start`, `mc stop` and the log files · two-way · blocked by: 1 · verify: `node --test tests/lifetime.test.ts tests/proxy.test.ts` exits 0
+2. Proxy lifetime: `/_mc/`, `mc start`, `mc stop` and the log files · two-way · blocked by: none · verify: `node --test tests/lifetime.test.ts tests/proxy.test.ts` exits 0
 3. Settings editor: `mc on` and `mc off` with the record and the start hook, tested over settings files with foreign keys, unusual formatting, a later edit, an existing base URL,
    comments (refused) and no file; a lint rule keeps settings writes in this module · one-way · blocked by: 2 · verify: `node --test tests/connect.test.ts` and `npm run lint` exit 0
 4. `mc status` · two-way · blocked by: 3 · verify: `node --test tests/status.test.ts` exits 0
@@ -148,7 +145,7 @@ billion-context's sessions, changing Claude Code's own `cleanupPeriodDays`.
 **Done when.** M2's acceptance criteria hold: success criteria 2, 4 and 5 in [vision.md](vision.md) pass as tests, and the user confirms the trial week. `/impl` leaves step 7
 open; M2 is not shipped before it.
 
-**Open questions.** None block step 1.
+**Open questions.** None.
 
 ### Deferred
 

@@ -1,14 +1,38 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import manifest from '../package.json' with { type: 'json' };
+import { createConfig, UsageError } from './config.ts';
 import { createProxy } from './proxy.ts';
 import { createUpstream, type Upstream } from './upstream.ts';
 
-const usage = 'usage: mc --version | mc serve [--port n] [--upstream url] [--upstream-proxy url]';
+const usage = 'usage: mc --version | mc serve [--port n] [--upstream url] [--upstream-proxy url] | mc config ...';
+const configUsage = 'usage: mc config [--model id] | mc config (set key value | unset key) [--global] [--model key]';
 
 function usageError(message: string) {
   console.error(message);
   process.exitCode = 2;
+}
+
+function configure(args: string[]) {
+  let values, positionals;
+  try {
+    ({ values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+      global: { type: 'boolean' },
+      model: { type: 'string' },
+    } }));
+  } catch {
+    return usageError(configUsage);
+  }
+  if (values.model === '') return usageError(configUsage);
+  const config = createConfig();
+  const [action, key, value] = positionals;
+  if (!positionals.length && !values.global) {
+    console.log(config.show(process.cwd(), values.model));
+  } else if (key && ((action === 'set' && positionals.length === 3) || (action === 'unset' && positionals.length === 2))) {
+    config.edit(process.cwd(), key, value, values.global ?? false, values.model);
+  } else {
+    usageError(configUsage);
+  }
 }
 
 function httpUrl(value: string) {
@@ -20,18 +44,23 @@ function serve(args: string[]) {
   let values;
   try {
     ({ values } = parseArgs({ args, options: {
-      port: { type: 'string', default: '17980' },
+      port: { type: 'string' },
       upstream: { type: 'string', default: 'https://api.anthropic.com' },
       'upstream-proxy': { type: 'string' },
     } }));
   } catch {
     return usageError(usage);
   }
-  const port = Number(values.port);
-  if (!/^\d+$/.test(values.port) || port > 65535) return usageError('--port must be an integer from 0 to 65535');
+  const config = createConfig();
+  const settings = config.global();
+  const port = values.port === undefined ? settings.port : Number(values.port);
+  if (values.port !== undefined && (!/^\d+$/.test(values.port) || port > 65535)) {
+    return usageError('--port must be an integer from 0 to 65535');
+  }
   const base = httpUrl(values.upstream);
   if (!base) return usageError('--upstream must be an HTTP or HTTPS URL');
-  const proxy = values['upstream-proxy'] === undefined ? undefined : httpUrl(values['upstream-proxy']);
+  const proxyUrl = values['upstream-proxy'] ?? settings.upstreamProxy;
+  const proxy = proxyUrl === undefined ? undefined : httpUrl(proxyUrl);
   if (proxy === null) return usageError('--upstream-proxy must be an HTTP or HTTPS URL');
 
   let upstream: Upstream;
@@ -40,7 +69,8 @@ function serve(args: string[]) {
   } catch {
     return usageError('Invalid upstream or upstream proxy configuration');
   }
-  const server = createProxy(upstream, info => console.log(JSON.stringify(info)), message => console.error(message));
+  const server = createProxy(upstream, info => console.log(JSON.stringify(info)), message => console.error(message),
+    undefined, config.resolve);
   server.on('error', (error: NodeJS.ErrnoException) => {
     console.error(`Cannot listen on port ${port}: ${error.code === 'EADDRINUSE' ? 'address already in use' : error.code}`);
     process.exitCode = 1;
@@ -61,11 +91,18 @@ function serve(args: string[]) {
   process.on('SIGTERM', stop);
 }
 
-const args = process.argv.slice(2);
-if (args.length === 1 && args[0] === '--version') {
-  console.log(manifest.version);
-} else if (args[0] === 'serve') {
-  serve(args.slice(1));
-} else {
-  usageError(usage);
+const [command, ...args] = process.argv.slice(2);
+try {
+  if (command === '--version' && !args.length) {
+    console.log(manifest.version);
+  } else if (command === 'serve') {
+    serve(args);
+  } else if (command === 'config') {
+    configure(args);
+  } else {
+    usageError(usage);
+  }
+} catch (error) {
+  console.error(error instanceof Error ? error.message : 'Command failed');
+  process.exitCode = error instanceof UsageError ? 2 : 1;
 }
