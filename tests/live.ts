@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { Completion } from '../src/proxy.ts';
+import { createProxy, type Completion } from '../src/proxy.ts';
+import { createUpstream } from '../src/upstream.ts';
 
 interface Event {
   type: string;
@@ -33,16 +36,24 @@ for (const key of Object.keys(env)) {
   if (/^(ANTHROPIC_|CLAUDE|DISABLE_AUTO_COMPACT$|HTTPS?_PROXY$|NO_PROXY$)/i.test(key)) delete env[key];
 }
 
-async function session(address: string, kind: 'read' | 'agent' | 'auto', diagnostics: string[]) {
+async function session(address: string, kind: 'read' | 'agent' | 'auto' | 'compress', diagnostics: string[]) {
   const cwd = await mkdtemp(join(tmpdir(), 'mc-live-'));
   try {
     const word = randomBytes(12).toString('hex');
     const file = join(cwd, 'word.txt');
-    if (kind !== 'auto') await writeFile(file, word);
+    const long = join(cwd, 'long.txt');
+    if (kind === 'compress') {
+      await writeFile(long, Array.from({ length: 700 }, (_, i) => `${i} ${randomBytes(24).toString('hex')}`).join('\n'));
+    }
+    if (kind === 'read' || kind === 'agent') await writeFile(file, word);
     const [prompt, ...options] = ({
       read: [`Use Read on ${file} and reply with only the word in it.`, '--allowedTools', 'Read'],
       agent: [`Call Agent exactly once. Have the subagent use Read on ${file} and return the word in it. Do not read it yourself. Reply with only that word.`, '--allowedTools', 'Agent,Read'],
       auto: [`Use Bash to run exactly: echo ${word} > word.txt`, '--permission-mode', 'auto'],
+      compress: [`This tests context compression. Do these steps in order, one tool call per message: (1) Read ${long}. `
+        + '(2) Run with Bash: echo one. (3) Run with Bash: echo two. (4) Run with Bash: echo three. '
+        + '(5) Call the compress tool once for the messages that hold the file, with a short summary. '
+        + `(6) Run with Bash exactly: echo ${word} > word.txt. Then reply done.`, '--permission-mode', 'auto'],
     } as const)[kind];
     const settings = { env: { ANTHROPIC_BASE_URL: address, CLAUDE_CODE_GATEWAY_HINT_HEADERS: '1' } };
     const child = spawn('claude', ['-p', prompt, '--output-format', 'stream-json', '--verbose',
@@ -68,7 +79,7 @@ async function session(address: string, kind: 'read' | 'agent' | 'auto', diagnos
         child.stdout.destroy();
         child.stderr.destroy();
       }
-    }, 180_000);
+    }, kind === 'compress' ? 90_000 : 180_000);
     await once(child, 'close').finally(() => clearTimeout(timeout));
     diagnostics.push(`${kind}: ${stderr}`);
     assert.ok(!timedOut, `${kind} timed out`);
@@ -88,7 +99,7 @@ async function session(address: string, kind: 'read' | 'agent' | 'auto', diagnos
       return typeof b.content === 'string' ? b.content.includes(word)
         : b.content?.some(block => block.type === 'text' && block.text?.includes(word));
     }));
-    if (kind === 'auto') {
+    if (kind === 'auto' || kind === 'compress') {
       assert.equal(events.find(e => e.type === 'system' && e.subtype === 'init')?.permissionMode, 'auto');
       assert.ok(successful.some(tool => tool.name === 'Bash'));
       assert.equal((await readFile(file, 'utf8')).trim(), word);
@@ -162,5 +173,48 @@ test('live Claude Code through mc serve', async t => {
   } catch (error) {
     t.diagnostic([...diagnostics, 'mc log:', ...log].join('\n'));
     throw error;
+  }
+});
+
+test('live compress in auto mode', async t => {
+  const proxy = process.env.MC_LIVE_UPSTREAM_PROXY;
+  const upstream = createUpstream(new URL('https://api.anthropic.com'), proxy ? new URL(proxy) : undefined);
+  const log: Completion[] = [];
+  const diagnostics: string[] = [];
+  const replies: string[] = [];
+  const mc = createProxy(upstream, info => log.push(info), message => diagnostics.push(message));
+  // Sits between Claude Code and the proxy to see the replies as Claude Code gets them.
+  const tap = http.createServer((req, res) => {
+    const { port } = mc.address() as AddressInfo;
+    req.pipe(http.request({ port, host: '127.0.0.1', method: req.method, path: req.url, headers: req.headers }, reply => {
+      res.writeHead(reply.statusCode!, reply.headers);
+      if (req.headers['x-claude-code-request-class'] === 'main') {
+        const i = replies.push('') - 1;
+        reply.on('data', (chunk: Buffer) => { replies[i] += chunk.toString(); });
+      }
+      reply.on('error', () => res.destroy()).pipe(res);
+    }).on('error', () => res.destroy()));
+  });
+  try {
+    for (const server of [mc, tap]) await once(server.listen(0, '127.0.0.1'), 'listening');
+    await session(`http://127.0.0.1:${(tap.address() as AddressInfo).port}`, 'compress', diagnostics);
+    const main = log.filter(r => r.requestClass === 'main');
+    assert.ok(main.every(r => r.status === 200 && r.outcome === 'complete'));
+    assert.ok(main.some(r => r.blocks), 'nothing was compressed');
+    const joined = replies.filter((_, i) => main[i]!.rounds! > 1);
+    assert.ok(joined.length, 'no joined reply');
+    // The review of each harness call must arrive on the joined reply under the call's own ID.
+    assert.ok(joined.some((reply) => {
+      const id = /"type":"tool_use","id":"(\w+)"/.exec(reply)?.[1];
+      return id && reply.split('"safeguard_results"')[1]?.includes(`"${id}":{"type":"evaluated"`);
+    }), 'no safeguard result for a call on a joined reply');
+    assert.ok(!replies.join('').includes('"name":"compress"'), 'a compress call reached Claude Code');
+  } finally {
+    t.diagnostic([...diagnostics, ...log.map(r => JSON.stringify(r))].join('\n'));
+    for (const server of [tap, mc]) {
+      server.close();
+      server.closeAllConnections();
+    }
+    upstream.destroy();
   }
 });

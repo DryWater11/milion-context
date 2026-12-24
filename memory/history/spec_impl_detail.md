@@ -7,6 +7,21 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P2 step 1 · Compress, end to end
+
+- **Summary:** The model can compress its history in Claude Code through `mc serve`; the rounds are joined into one reply. State is in memory.
+- **Changes:** `src/engine/host.ts`, `src/loop.ts`, `src/claude-code.ts`, `src/settings.ts`; `converse` in `src/proxy.ts`; own bodies in
+  `src/upstream.ts`; `tests/compress.test.ts`; a compress session in `tests/live.ts`; new mechanism file `memory/arch/compression.md`.
+- **Decisions:** ADR 0002 stands. The request log gained `rounds` and `blocks`. A fold is kept when its request fails afterwards, because
+  it stays valid for the history the harness sends again. Our calls run only when the stop reason is `tool_use`.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 40/40; kernel tests 1706/1706. Live (Claude Code 2.1.354, Sonnet, auto mode): one
+  compress call, two rounds joined, `safeguard_results` for the following Bash call received under its own ID; the three older live
+  sessions pass too.
+- **Issues and follow-ups:** the first live run failed: leaving the reply loop at `message_stop` destroyed the open reply; the fake
+  servers now close late, as the real API does. Three pi review rounds; fixed: an error event that cut off the harness, request and reply
+  headers lost, calls run from a truncated reply, unfinished blocks passed as complete, a refused empty tool result. Rejected: rolling folds
+  back on failure, merging `safeguard_results` of joined-away rounds, checking for a missing `message_start`.
+
 ## 2026-12-24 · P1 step 4 · Live acceptance, M0 complete
 
 - **Summary:** Real Claude Code sessions work through `mc serve` and the upstream proxy, auto mode's server review included.

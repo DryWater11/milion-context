@@ -7,6 +7,8 @@ opens outbound connections). `mc serve` in `src/cli.ts` runs them.
 
 ## Design
 
+This describes requests that are not compressed; for conversations see [compression.md](compression.md).
+
 - Bodies are piped, never buffered or decompressed. Headers are copied from `rawHeaders`, so order, case and repeats survive.
 - Changed on purpose: `Host`, hop-by-hop headers, and the headers `Connection` names.
 - `node:http`/`node:https`, not `fetch`, because `fetch` decompresses replies.

@@ -1,4 +1,7 @@
 import { createServer, type IncomingMessage } from 'node:http';
+import { route, uncompressible } from './claude-code.ts';
+import { createEngine, type Body, type Turn } from './engine/host.ts';
+import { relayMessage, relayStream } from './loop.ts';
 import { forwardedHeaders, maxHeaderSize, requestTarget, type Upstream } from './upstream.ts';
 
 export interface Completion {
@@ -10,10 +13,19 @@ export interface Completion {
   durationMs: number;
   bytesIn: number;
   bytesOut: number;
-  outcome: 'complete' | 'client-abort' | 'upstream-error';
+  outcome: 'complete' | 'client-abort' | 'upstream-error' | 'stopped';
+  /** Upstream requests made for this one, and the session's active blocks, when it went through the engine. */
+  rounds?: number;
+  blocks?: number;
 }
 
-export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void) {
+export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}) {
+  const engine = createEngine();
+  const warned = new Set<string>();
+  function warnOnce(message: string) {
+    if (!warned.has(message)) warn(message);
+    warned.add(message);
+  }
   const server = createServer({ requestTimeout: 0, headersTimeout: 0, keepAliveTimeout: 0, maxHeaderSize });
   server.maxHeadersCount = 0;
   server.on('checkContinue', (req, res) => server.emit('request', req, res));
@@ -28,6 +40,8 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     let reply: IncomingMessage | undefined;
     let failed = false;
     let completed = false;
+    let stopped = false;
+    let engaged: { rounds: number; blocks: number } | undefined;
 
     function cancel() {
       outgoing?.destroy();
@@ -39,11 +53,29 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       failed = true;
       cancel();
       if (res.headersSent) return res.destroy();
-      const message = `Upstream ${upstream.host}: ${error.code ?? 'connection failed'}`;
-      const body = JSON.stringify({ type: 'error', error: { type: 'api_error', message } });
-      res.writeHead(502, { 'Content-Type': 'application/json' });
+      answer(502, 'api_error', `Upstream ${upstream.host}: ${error.code ?? 'connection failed'}`);
+    }
+
+    function answer(status: number, type: string, message: string) {
+      sendJson(status, { type: 'error', error: { type, message } });
+    }
+
+    function sendJson(status: number, value: unknown, headers = ['Content-Type', 'application/json']) {
+      const body = JSON.stringify(value);
+      res.writeHead(status, headers);
       if (req.method !== 'HEAD') bytesOut = Buffer.byteLength(body);
       res.end(body);
+    }
+
+    /** Our own failure: the request ends here instead of going on uncompressed. */
+    function stop(error: unknown) {
+      if (completed || failed || res.destroyed || res.writableEnded) return;
+      stopped = true;
+      cancel();
+      const message = `milion-context stopped this request: ${error instanceof Error ? error.message : String(error)}`;
+      warn(message);
+      if (!res.headersSent) return answer(400, 'invalid_request_error', message);
+      res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } })}\n\n`);
     }
 
     function complete() {
@@ -55,7 +87,8 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
         time, method: req.method!, path: requestTarget(req).split('?')[0]!,
         requestClass: typeof requestClass === 'string' ? requestClass : null,
         status: res.headersSent ? res.statusCode : null, durationMs: performance.now() - start,
-        bytesIn, bytesOut, outcome: failed ? 'upstream-error' : res.writableFinished ? 'complete' : 'client-abort',
+        bytesIn, bytesOut, outcome: failed ? 'upstream-error' : stopped ? 'stopped' : res.writableFinished ? 'complete' : 'client-abort',
+        ...engaged,
       });
     }
 
@@ -76,19 +109,109 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       res.destroy();
     });
     req.on('data', (chunk: Buffer) => { bytesIn += chunk.length; });
-    try {
-      outgoing = upstream.request(req, (response) => {
-        reply = response;
-        response.on('error', fail);
-        if (completed || res.destroyed || failed) return response.destroy();
-        if (!response.statusCode || response.statusCode < 100) return fail({ code: 'HPE_INVALID_STATUS' });
-        res.sendDate = false;
-        res.writeHead(response.statusCode, response.statusMessage, forwardedHeaders(response));
-        res.flushHeaders();
-        response.on('data', (chunk: Buffer) => { bytesOut += chunk.length; });
-        response.pipe(res);
-      });
+
+    function open(body?: Buffer) {
+      outgoing = upstream.request(req, relay, body);
       outgoing.on('error', fail);
+      return outgoing;
+    }
+
+    function relay(response: IncomingMessage) {
+      if (!accept(response)) return;
+      res.sendDate = false;
+      res.writeHead(response.statusCode!, response.statusMessage, forwardedHeaders(response));
+      res.flushHeaders();
+      response.on('data', (chunk: Buffer) => { bytesOut += chunk.length; });
+      response.pipe(res);
+    }
+
+    function accept(response: IncomingMessage) {
+      reply = response;
+      response.on('error', fail);
+      if (completed || res.destroyed || failed) response.destroy();
+      else if (!response.statusCode || response.statusCode < 100) fail({ code: 'HPE_INVALID_STATUS' });
+      else return true;
+      return false;
+    }
+
+    /** One upstream request of a conversation. It never settles once the exchange is over. */
+    function send(body: Body) {
+      engaged!.rounds++;
+      return new Promise<IncomingMessage>((resolve) => {
+        if (completed) return;
+        outgoing = upstream.request(req, (response) => { if (accept(response)) resolve(response); },
+          Buffer.from(JSON.stringify(body)), true);
+        outgoing.on('error', fail);
+      });
+    }
+
+    async function write(text: string) {
+      if (completed || res.destroyed) return;
+      bytesOut += Buffer.byteLength(text);
+      if (res.write(text)) return;
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          res.off('drain', done);
+          res.off('close', done);
+          resolve();
+        };
+        res.on('drain', done);
+        res.on('close', done);
+      });
+    }
+
+    async function converse(key: string) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const raw = Buffer.concat(chunks);
+      let turn: Turn;
+      let body: Body;
+      try {
+        body = JSON.parse(raw.toString()) as Body;
+        const reason = uncompressible(body);
+        if (reason) {
+          warnOnce(`Forwarded unchanged: ${reason}`);
+          open(raw);
+          return;
+        }
+        turn = engine.begin(key, body);
+      } catch (error) {
+        return stop(error);
+      }
+      engaged = { rounds: 0, blocks: turn.blocks() };
+      const first = await send(turn.body);
+      if (first.statusCode !== 200) return relay(first);
+      if (first.headers['content-encoding'] && first.headers['content-encoding'] !== 'identity') {
+        return stop(new Error('upstream encoded a reply although asked not to'));
+      }
+      try {
+        if (first.headers['content-type']?.startsWith('text/event-stream')) {
+          res.sendDate = false;
+          res.writeHead(200, first.statusMessage, forwardedHeaders(first, undefined, ['content-length']));
+          res.flushHeaders();
+          await relayStream({ turn, send, write }, first);
+          res.end();
+        } else {
+          const { status, body: message } = await relayMessage({ turn, send }, first);
+          if (!completed && !failed) sendJson(status, message, [
+            ...forwardedHeaders(reply!, undefined, ['content-length', 'content-type', 'content-encoding']), 'Content-Type', 'application/json']);
+        }
+        engaged.blocks = turn.blocks();
+      } catch (error) {
+        if (reply?.destroyed && !reply.complete) fail(error as NodeJS.ErrnoException);
+        else stop(error);
+      }
+    }
+
+    const decision = route(req.method!, requestTarget(req).split('?')[0]!, req.headers);
+    if ('key' in decision) {
+      if (req.headers.expect) res.writeContinue();
+      converse(decision.key).catch(stop);
+      return;
+    }
+    if (decision.warning) warnOnce(`Forwarded unchanged: ${decision.warning}`);
+    try {
+      outgoing = open();
       if (req.headers.expect) {
         outgoing.once('continue', () => res.writeContinue());
         outgoing.flushHeaders();

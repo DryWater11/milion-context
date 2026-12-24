@@ -9,6 +9,10 @@ renamed.
 |---|---|---|---|
 | `src/cli.ts` | The `mc` command: `--version`, and `serve` with its options, request log and stop | `serve` | [forwarding.md](arch/forwarding.md) |
 | `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
+| `src/claude-code.ts` | Reads Claude Code's headers: which requests are compressed, and the session key | `route`, `uncompressible` | [claude-code.md](arch/claude-code.md) |
+| `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine`, `isOwnTool` | [compression.md](arch/compression.md) |
+| `src/loop.ts` | Joins upstream rounds into one reply, streamed or not | `relayStream`, `relayMessage` | [compression.md](arch/compression.md) |
+| `src/settings.ts` | Built-in default limits | `settings` | [compression.md](arch/compression.md) |
 | `src/upstream.ts` | The upstream client, the only module with outbound connections | `createUpstream` | [forwarding.md](arch/forwarding.md) |
 
 ## `scripts/`
@@ -33,6 +37,7 @@ renamed.
 | `tests/kernel.test.ts` | Imports the four kernel entry points as built and calls them | — | [spec_test.md](spec_test.md) |
 | `tests/serve.test.ts` | Runs `mc serve` as a process: options, taken port, log content, upstream proxy, stopping | — | [forwarding.md](arch/forwarding.md) |
 | `tests/proxy.test.ts` | Forwarding against local servers: bytes, headers, streaming, cancel, errors, upstream proxy | — | [forwarding.md](arch/forwarding.md) |
+| `tests/compress.test.ts` | Folding and joined replies against a scripted fake model | — | [compression.md](arch/compression.md) |
 | `tests/live.ts` | Real Claude Code sessions through `mc serve`; uses the user's login | — | [spec_test.md](spec_test.md) |
 | `tests/fixtures/test-only-*.pem` | Self-signed certificate and key for 127.0.0.1, used only by tests | — | [spec_test.md](spec_test.md) |
 

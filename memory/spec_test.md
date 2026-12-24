@@ -10,6 +10,7 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 | Kernel smoke test, `tests/kernel.test.ts` | 1 | `npm test` | Needs the built `dist/` |
 | Forwarding, `tests/proxy.test.ts` | 16 | `npm test` | Local servers only |
 | `mc serve`, `tests/serve.test.ts` | 7 | `npm test` | Real CLI process, local servers |
+| Compression, `tests/compress.test.ts` | 14 | `npm test` | Scripted fake model |
 | The kernel's own tests, `vendor/acp-kernel/tests/` | 1706 | `npm run test:kernel` | About 5 s; not part of `npm test` |
 
 The skills carry their own tests, which `npm test` does not run: `.claude/skills/bookkeep/test_audit.py` and
@@ -21,7 +22,7 @@ The skills carry their own tests, which `npm test` does not run: `.claude/skills
 
 ## Gated / slow suites
 
-`npm run test:live` (`tests/live.ts`, about 25 s): three short Sonnet sessions of the installed Claude Code through `mc serve`. It
+`npm run test:live` (`tests/live.ts`, about 45 s): four short Sonnet sessions of the installed Claude Code through `mc serve`. It
 spends the user's quota, so it runs only when asked. Set `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808` first; unset means direct.
 
 ## Fixtures and golden files
@@ -31,4 +32,5 @@ a raw capture.
 
 ## Coverage gaps
 
-1. Everything the project is for: no proxy, engine or settings code exists yet.
+1. No comparison with billion-context's output yet (plan P2 step 2).
+2. Settings code does not exist yet (M2).

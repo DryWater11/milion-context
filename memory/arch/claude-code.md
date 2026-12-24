@@ -24,7 +24,9 @@ A plugin cannot do this alone: the documented plugin manifest has no field that 
 ### Which requests are compressed
 
 By the `x-claude-code-request-class` header: `main`, `subagent` and `workflow` are conversations; `auxiliary` (titles,
-classifiers, summaries) is forwarded unchanged; `compaction` is Claude Code's own summary request. Conversations are
+classifiers, summaries) is forwarded unchanged; `compaction` is Claude Code's own summary request and `side_reply` a side question, and both
+carry the whole history, so they are folded too. No class label: forwarded unchanged with a warning. So are Threads requests and a
+system prompt with a global cache scope. Conversations are
 keyed by `x-claude-code-session-id`, plus `x-claude-code-agent-id` when present.
 
 ### Compression tools
@@ -51,5 +53,5 @@ Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-too
 
 ## Tests
 
-`npm run test:live`: streaming, a tool, a subagent and auto mode with the installed Claude Code. It does not check
-`safeguard_results`; a one-off probe did on 2026-12-24 (History, P1 step 4).
+`npm run test:live`: streaming, a tool, a subagent, auto mode and a compression with the installed Claude Code. It checks that the
+`safeguard_results` for a tool call arrive on a joined reply.

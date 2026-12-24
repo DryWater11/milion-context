@@ -40,7 +40,7 @@ function serve(args: string[]) {
   } catch {
     return usageError('Invalid upstream or upstream proxy configuration');
   }
-  const server = createProxy(upstream, info => console.log(JSON.stringify(info)));
+  const server = createProxy(upstream, info => console.log(JSON.stringify(info)), message => console.error(message));
   server.on('error', (error: NodeJS.ErrnoException) => {
     console.error(`Cannot listen on port ${port}: ${error.code === 'EADDRINUSE' ? 'address already in use' : error.code}`);
     process.exitCode = 1;

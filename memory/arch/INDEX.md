@@ -10,10 +10,11 @@ stay true, the bugs that must not come back, and the tests.
 |---|---|---|
 | [claude-code.md](claude-code.md) | how Claude Code reaches the proxy, its settings keys, which requests are compressed, auto mode, subagents | `ANTHROPIC_BASE_URL`, hint headers, request classes, the start hook |
 | [forwarding.md](forwarding.md) | the proxy server, the upstream client, headers, streaming, cancelling, the upstream proxy | what is forwarded unchanged and what is not, error replies, socket leaks |
+| [compression.md](compression.md) | the engine host, the kernel, our tools and prompt, the loop that joins rounds, session state | folding per request, rounds, the joined stream, what survives |
 
 ## The layers
 
-**Built:** the proxy server and the upstream client. The rest is **planned**; only its direction and seams are decided.
+**Built:** the proxy server, the upstream client, the Claude Code adapter and the engine host. The rest is **planned**; only its direction and seams are decided.
 
 ```
 cli (mc)  ──► settings editor        web UI (M3) ──► admin API

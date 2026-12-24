@@ -6,6 +6,11 @@
 
 ## History
 
+**2026-12-24 · P2 step 1 · Compress, end to end**
+- The model's `compress` calls run inside the proxy, and the rounds are joined into one reply; state is in memory.
+- Works live in auto mode with `safeguard_results` intact, so ADR 0002 stands.
+- Tests 40/40, kernel tests 1706/1706, typecheck and lint clean. Prompt, nudges and markers do not match billion-context yet (steps 2–4).
+
 **2026-12-24 · P1 step 4 · Live acceptance, M0 complete**
 - Real Claude Code sessions with streaming, a tool, a subagent and auto mode pass through `mc serve` (`npm run test:live`, 22 s).
 - Auto mode's server-side review gets through: requested and answered in both `main` requests of a probe session.
@@ -89,11 +94,6 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 - Claude Code puts `system` messages inside `messages` and moves its `cache_control` marks each turn.
 
 **Steps**
-1. Compress, end to end, state in memory: the engine host in `src/engine/`, the Claude Code adapter, the `compress` tool, and the loop
-   joining rounds into one streamed reply. `safeguards`, `safeguard_results`, tool-use IDs and signed thinking survive. If this cannot work with
-   streaming and auto mode, stop: [ADR 0002](adr/0002-compression-tools-inside-the-proxy.md) is reopened · two-way · blocked by: none ·
-   verify: `node --test tests/compress.test.ts && npm run lint && MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 node --test --test-name-pattern=compress tests/live.ts`
-   exits 0; the live test is in auto mode and checks for `safeguard_results`
 2. Replay test: a script runs invented conversations through the installed billion-context 0.1.219 against a local fake model, with its
    own port, config and data directory, never the user's, and saves what it sends in `tests/fixtures/replay/`. `tests/replay.test.ts` runs the same
    conversations through our proxy and compares the JSON after normalizing IDs and times. Allowed differences are a named list in the

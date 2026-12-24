@@ -7,5 +7,5 @@ answers the calls itself, so the harness needs no extra setup and there is one p
 because it is a second process and a second settings entry that must find the proxy's session state, and the user could
 not tell which path was in use.
 **Consequences:** the harness never sees these calls, so the proxy must continue the turn upstream and join the
-replies into one stream. **Unverified** with streaming and auto mode's server-side review: plan P2
-starts with this, and this decision is reopened if it fails.
+replies into one stream. Verified live on 2026-12-24 with streaming and auto
+mode's server-side review (History, P2 step 1).

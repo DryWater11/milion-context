@@ -6,8 +6,8 @@ export const maxHeaderSize = 1024 * 1024;
 const hop = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection',
   'te', 'trailer', 'transfer-encoding', 'upgrade'];
 
-export function forwardedHeaders({ rawHeaders }: IncomingMessage, host?: string) {
-  const drop = new Set(hop);
+export function forwardedHeaders({ rawHeaders }: IncomingMessage, host?: string, without: string[] = []) {
+  const drop = new Set([...hop, ...without]);
   for (let i = 0; i < rawHeaders.length; i += 2) {
     if (rawHeaders[i]!.toLowerCase() === 'connection') {
       for (const name of rawHeaders[i + 1]!.split(',')) drop.add(name.trim().toLowerCase());
@@ -39,11 +39,15 @@ export function createUpstream(base: URL, proxy?: URL) {
   return {
     host: base.host,
     destroy: () => agent.destroy(),
-    request(req: IncomingMessage, onReply: (reply: IncomingMessage) => void) {
-      const headers = forwardedHeaders(req, base.host);
+    /** With `body`, sends that instead of the request's own stream; `plainReply` asks for a reply that is not encoded. */
+    request(req: IncomingMessage, onReply: (reply: IncomingMessage) => void, body?: Buffer, plainReply = false) {
+      const headers = forwardedHeaders(req, base.host, [
+        ...(body ? ['content-length', 'expect'] : []), ...(plainReply ? ['accept-encoding'] : [])]);
+      if (body) headers.push('Content-Length', String(body.length));
+      if (plainReply) headers.push('Accept-Encoding', 'identity');
       const target = requestTarget(req);
       let path = target === '*' ? target : prefix + target;
-      if (req.headers['transfer-encoding']) headers.push('Transfer-Encoding', 'chunked');
+      if (!body && req.headers['transfer-encoding']) headers.push('Transfer-Encoding', 'chunked');
       // Node 24's HTTP proxy rewrite cannot read Host or add auth with raw header arrays.
       if (proxy && transport === http) {
         path = base.origin + (path === '*' ? '/' : path);
@@ -54,6 +58,7 @@ export function createUpstream(base: URL, proxy?: URL) {
       }
       const outgoing = transport.request(base.origin, { agent, method: req.method, path, headers, maxHeaderSize }, onReply);
       outgoing.maxHeadersCount = 0;
+      if (body) outgoing.end(body);
       return outgoing;
     },
   };
