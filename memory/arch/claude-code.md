@@ -69,7 +69,7 @@ Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-too
   the review does not get through, which can hide a broken pass-through.
 - **Whether `DISABLE_AUTO_COMPACT` is needed is unverified.** billion-context sets it so that Claude Code's own
   compaction does not compete with the model's.
-- **That a `SessionStart` hook finishes before the first model request is unverified.** billion-context relies on it.
+- **The start hook must finish before the first model request.** Claude Code 2.1.354 waits for it: in the live test the first request reached a proxy that the hook had just started, without a retry.
 - **A write can fail between the record and the settings file, or right after it.** Then the record and the file disagree; dropping the record there once left the proxy's URL in the settings for good.
 - **Large numbers and duplicate keys** in a settings file do not survive an edit, because the file goes through `JSON.parse`; only the exact restore keeps them.
 
@@ -77,5 +77,5 @@ Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-too
 
 `tests/connect.test.ts`: the real CLI over settings files in a temporary home, with writes that fail on purpose. `tests/status.test.ts`: the report, and that following its advice leaves none.
 
-`npm run test:live`: streaming, a tool, a subagent, auto mode, a compression, and a restart with `claude --resume`, with the installed Claude Code. It checks that the
+`npm run test:live`: `mc on`, the start hook, a project setting and `mc off`; streaming, a tool, a subagent, auto mode, a compression, and a restart with `claude --resume`, with the installed Claude Code. It checks that the
 `safeguard_results` for a tool call arrive on a joined reply.

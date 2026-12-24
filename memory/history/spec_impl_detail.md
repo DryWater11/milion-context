@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P3 step 6 · Live acceptance
+
+- **Summary:** The daily path works with real Claude Code.
+- **Changes:** one new test in `tests/live.ts`; no change in `src/`. Built by pi, run by the orchestrator.
+- **Decisions:** Claude Code keeps the real home, because it needs the login; a preload through `NODE_OPTIONS` gives only our CLI and proxy a temporary home and port.
+- **Results:** live tests 4/4 in 70 s; typecheck 0 errors; lint 0 findings; tests 302/304, 0 failures, 2 skipped; kernel tests 1706/1706. The user's real settings were unchanged and port 17980 stayed free. One review round; its one finding was rejected.
+- **Issues and follow-ups:** the user's trial week (step 7) is open. Whether `DISABLE_AUTO_COMPACT` is needed is still unverified.
+
 ## 2026-12-24 · P3 step 5 · Session list, delete and expiry
 
 - **Summary:** Saved sessions can be listed and deleted, and expire when unused.

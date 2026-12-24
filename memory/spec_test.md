@@ -33,9 +33,11 @@ The skills carry their own tests, which `npm test` does not run: `.claude/skills
 
 ## Gated / slow suites
 
-`npm run test:live` (`tests/live.ts`, about a minute): Sonnet sessions of the installed Claude Code: streaming, a tool, a subagent, auto mode, a compression, and
+`npm run test:live` (`tests/live.ts`, about a minute): Sonnet sessions of the installed Claude Code: the daily path (`mc on`, start hook, project setting, `mc off`), streaming, a tool, a subagent, auto mode, a compression, and
 one session across a proxy restart, `claude --resume` and a damaged state file. It
 spends the user's quota, so it runs only when asked. Set `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808` first; unset means direct.
+
+In the daily path test Claude Code keeps the real home for its login; a `NODE_OPTIONS=--import` preload gives only our CLI and proxy a temporary one.
 
 ## Fixtures and golden files
 

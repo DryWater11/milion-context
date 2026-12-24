@@ -1,10 +1,15 @@
 # milion-context — Implementation Status
 
-**Status:** genesis; milestones M0 and M1 are shipped; M2 is planned as P3. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
+**Status:** genesis; milestones M0 and M1 are shipped; M2 is built (P3) and waits for the user's trial week. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
 
 **Rules:** `/bookkeep` holds the record rules (plans, the 10-entry History, the detail file).
 
 ## History
+
+**2026-12-24 · P3 step 6 · Live acceptance**
+- Real Claude Code works after a plain `mc on`: the start hook brings the proxy up before the first request, a project setting applies, and `mc off` restores the settings file byte for byte.
+- All four live tests pass; tests 302/304 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
+- M2 is not shipped yet: step 7, the user's trial week, is open.
 
 **2026-12-24 · P3 step 5 · Session list, delete and expiry**
 - `mc sessions` lists saved sessions, `mc sessions delete` removes one, and unused sessions expire after 30 days (configurable). A session with a request in progress never expires.
@@ -58,14 +63,6 @@
 - Compression survives a proxy restart, resume and fork; `/compact` drops old blocks; a damaged state file stops only that session.
 - Real sessions showed that every `/compact` failed with an API error over mixed cache marks; fixed. Five new accepted differences.
 - Tests 156/156 plus 1 todo, kernel tests 1706/1706, typecheck and lint clean; the live compress test and a real `/compact` pass.
-
-**2026-12-24 · P2 step 4 · Other tools and visible markers**
-- `decompress`, `search_context` and `acp_status` run in the proxy; `[ACP]` lines show the user what happened and never go upstream.
-- Eight more replay cases pass; 4 are `todo` for steps 5 and 6. Four new accepted differences: export location, status text,
-  failed rounds, a stricter text filter.
-- A real session showed that a failed call ended the turn with an API error, as billion-context's request would; fixed.
-- billion-context's text filter could cut off a real answer; ours keeps the text when in doubt.
-- Tests 115/115 plus 4 todo, kernel tests 1706/1706, typecheck and lint clean; the live compress test passes.
 
 ## Plans
 
@@ -130,11 +127,8 @@ billion-context's sessions, changing Claude Code's own `cleanupPeriodDays`.
 - Claude Code excludes `settings.local.json` from git only when it writes the file itself. `mc on` warns when git does not ignore the file.
 
 **Steps**
-6. Live acceptance in a temporary project: `mc on`, the start hook brings the proxy up before the first model request, a project value is in effect, `mc off`
-   leaves the settings file byte-identical · two-way · blocked by: none · verify: `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 npm run test:live`,
-   `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:kernel` all exit 0
 7. One-week trial, by the user, after `/impl` has finished steps 1–6: put `mc` on the PATH (`npm link`), set `upstreamProxy`, remove billion-context
-   with its own command, run `mc on` where wanted · two-way · blocked by: 6 · verify: the user confirms a week without billion-context and without
+   with its own command, run `mc on` where wanted · two-way · blocked by: none · verify: the user confirms a week without billion-context and without
    editing a settings file by hand, and `/status` shows **Auto mode server** as `Enabled`
 
 **Done when.** M2's acceptance criteria hold: success criteria 2, 4 and 5 in [vision.md](vision.md) pass as tests, and the user confirms the trial week. `/impl` leaves step 7

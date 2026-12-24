@@ -4,17 +4,20 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, globSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { tempRoot } from './temp.ts';
+import { status } from '../src/lifetime.ts';
 import { createProxy, type Completion } from '../src/proxy.ts';
 import { createUpstream } from '../src/upstream.ts';
 import type { Body } from '../src/engine/host.ts';
+import type { Snapshot } from '../src/engine/session.ts';
 
 interface Event {
   type: string;
@@ -58,12 +61,14 @@ async function workspace<T>(use: (cwd: string) => Promise<T>): Promise<T> {
   }
 }
 
-async function claude(address: string, cwd: string, prompt: string, options: string[], limit: number, diagnostics: string[]) {
-  const settings = { env: { ANTHROPIC_BASE_URL: address, CLAUDE_CODE_GATEWAY_HINT_HEADERS: '1', DISABLE_AUTO_COMPACT: '1' } };
+async function claude(address: string | { NODE_OPTIONS: string }, cwd: string, prompt: string, options: string[], limit: number, diagnostics: string[]) {
+  const settings = typeof address === 'string' ? ['--settings', JSON.stringify({ env: {
+    ANTHROPIC_BASE_URL: address, CLAUDE_CODE_GATEWAY_HINT_HEADERS: '1', DISABLE_AUTO_COMPACT: '1',
+  } })] : [];
   const child = spawn('claude', ['-p', prompt, '--output-format', 'stream-json', '--verbose',
-    '--include-partial-messages', '--setting-sources', 'project', '--strict-mcp-config',
-    '--model', 'sonnet', '--settings', JSON.stringify(settings), ...options],
-  { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    '--include-partial-messages', '--setting-sources', typeof address === 'string' ? 'project' : 'project,local',
+    '--strict-mcp-config', '--model', 'sonnet', ...settings, ...options],
+  { cwd, env: typeof address === 'string' ? env : { ...env, ...address }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
@@ -163,6 +168,91 @@ async function serve(home: string, args: string[], log: string[]) {
   }
   return { address, stop };
 }
+
+test('live mc on starts the proxy with project settings and mc off restores the file', async t => {
+  const home = tempRoot(t);
+  const diagnostics: string[] = [];
+  const cli = join(import.meta.dirname, '..', 'src', 'cli.ts');
+  const preload = join(home, 'hook home.mjs');
+  const hook = { NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` };
+  // Claude needs its login; only the hook and the proxy should see the temporary home.
+  await writeFile(preload, `if (process.argv[1] === ${JSON.stringify(cli)}) {
+    process.env.USERPROFILE = process.env.HOME = ${JSON.stringify(home)};
+  }`);
+  const listener = http.createServer();
+  await once(listener.listen(0, '127.0.0.1'), 'listening');
+  const { port } = listener.address() as AddressInfo;
+  await new Promise<void>(resolve => listener.close(() => resolve()));
+  assert.ok(port !== 17980 && port !== 18789);
+  const config = join(home, '.config', 'milion-context');
+  await mkdir(config, { recursive: true });
+  await writeFile(join(config, 'config.json'), JSON.stringify({
+    port, upstreamProxy: process.env.MC_LIVE_UPSTREAM_PROXY || undefined, largeResults: false,
+  }));
+  const data = join(home, '.local', 'share', 'milion-context');
+  let log: string;
+  try {
+    await workspace(async cwd => {
+      const local = { ...env, HOME: home, USERPROFILE: home };
+      function mc(...args: string[]) {
+        // A different, empty home makes the preflight fail safely if the preload is ignored.
+        const childEnv = args[0] === 'config' ? { ...env, HOME: cwd, USERPROFILE: cwd, ...hook } : local;
+        const run = spawnSync(process.execPath, [cli, ...args], { cwd, env: childEnv, encoding: 'utf8' });
+        diagnostics.push(`mc ${args.join(' ')}:`, run.stdout, run.stderr);
+        if (run.error) throw run.error;
+        assert.equal(run.status, 0, `mc ${args.join(' ')} failed`);
+        return run.stdout;
+      }
+      const git = spawnSync('git', ['init'], { cwd, env: local, encoding: 'utf8' });
+      if (git.error) throw git.error;
+      assert.equal(git.status, 0, git.stderr);
+      await mkdir(join(cwd, '.claude'));
+      const settings = join(cwd, '.claude', 'settings.local.json');
+      const original = Buffer.from('{\r\n\t"includeCoAuthoredBy" : false  \r\n}');
+      await writeFile(settings, original);
+      await writeFile(join(cwd, '.milion-context.json'), '{"largeResults":true}');
+      const file = join(cwd, 'long.txt');
+      const word = randomBytes(12).toString('hex');
+      const lines = Array.from({ length: 400 }, () => randomBytes(24).toString('hex'));
+      await writeFile(file, [word, ...lines].join('\n'));
+      assert.match(mc('config'), new RegExp(`^port: ${port}\\b`, 'm'), 'preload did not select the temporary home');
+      mc('on');
+      assert.equal(await status(port), undefined, `port ${port} already in use before Claude`);
+      try {
+        const prompt = `Use Read on the entire file ${file} in one call, without a limit. Reply with only the word on its first line. If stored, use acp_retrieve or reread just the first line.`;
+        const { events, result, exitCode } = await claude(hook, cwd, prompt,
+          ['--no-session-persistence', '--allowedTools', 'Read'], 120_000, diagnostics);
+        assert.equal(exitCode, 0);
+        assert.ok(result && !result.is_error && result.result?.includes(word), 'missing word from long.txt');
+        assert.match(mc('status'), /^Connected: yes\b/m);
+        assert.deepEqual(events.filter(e => e.type === 'system' && e.subtype === 'api_retry'), [], 'Claude retried an API request');
+        const id = result.session_id;
+        assert.ok(id, 'no Claude session ID');
+        const [state] = globSync(`sessions/*/${id}/state.json`, { cwd: data });
+        assert.ok(state, `no state.json for ${id}`);
+        const saved = JSON.parse(await readFile(join(data, state), 'utf8')) as Snapshot;
+        assert.ok(Object.values(saved.contentStore?.byHash ?? {}).some(text => text.includes(word) && text.includes(lines[350]!)),
+          'project largeResults did not store the original Read result');
+        mc('off');
+        assert.deepEqual(await readFile(settings), original);
+      } finally {
+        mc('stop', '--force');
+        assert.equal(await status(port), undefined, `port ${port} still in use after stop`);
+      }
+    });
+  } finally {
+    const files = globSync('logs/*.log', { cwd: data });
+    log = (await Promise.all(files.map(path => readFile(join(data, path), 'utf8')))).join('\n');
+    t.diagnostic([...diagnostics, 'mc log:', log].join('\n'));
+  }
+  const main = log.split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Completion)
+    .filter(r => r.requestClass === 'main');
+  assert.ok(main.length >= 2, 'expected main requests before and after Read');
+  for (const r of main) {
+    assert.equal(r.status, 200);
+    assert.equal(r.outcome, 'complete');
+  }
+});
 
 test('live Claude Code through mc serve', async t => {
   const proxy = process.env.MC_LIVE_UPSTREAM_PROXY;
