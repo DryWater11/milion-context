@@ -37,6 +37,7 @@ One runtime dependency: `jimp` 1.6.1 (image shrinking, loaded only when used). D
 | `node src/cli.ts serve --upstream-proxy http://127.0.0.1:10808` | Runs the proxy on 127.0.0.1:17980 | yes, by `test:live` on another port |
 | `node src/cli.ts config` | Shows the settings for the current directory; `set` and `unset` edit them | yes, through its tests |
 | `node src/cli.ts start`, `node src/cli.ts stop [--force]` | Starts or stops the background proxy | yes, through its tests |
+| `node src/cli.ts on [--global]`, `node src/cli.ts off [--global]` | Connects or disconnects Claude Code; edits its settings file | yes, through its tests |
 | `npm run test:live` | Live test, see [spec_test.md](spec_test.md) | yes |
 | `npm run prepare` | Compiles the kernel alone, after an update | yes |
 | `npm run test:kernel` | The vendored kernel's own tests | yes |

@@ -3,7 +3,8 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 const kernel = { regex: '^#acp-kernel|(?:^|/)vendor/', message: 'Import the kernel only in src/engine/.' };
-const files = { regex: '^(?:node:)?fs(?:/|$)', message: 'Access files only in src/store.ts, src/config.ts and src/logs.ts.' };
+const files = { regex: '^(?:node:)?fs(?:/|$)', message: 'Access files only in src/store.ts, src/config.ts, src/connect.ts and src/logs.ts.' };
+const staticImports = { selector: 'ImportExpression', message: 'Use static imports in src/.' };
 const outbound = [
   { regex: '^(?:node:)?(?:https|net|tls|http2|undici)(?:/|$)' },
   { regex: '^(?:node:)?http$', importNames: ['default', 'request', 'get', 'Agent', 'globalAgent', 'ClientRequest'] },
@@ -30,11 +31,21 @@ export default defineConfig(
   { files: ['**/*.js'], extends: [js.configs.recommended] },
   {
     files: ['src/**/*.{ts,js}'],
-    rules: { 'no-restricted-syntax': ['error', { selector: 'ImportExpression', message: 'Use static imports in src/.' }] },
+    rules: { 'no-restricted-syntax': ['error', staticImports] },
   },
   {
     files: ['src/**/*.{ts,js}'],
-    ignores: ['src/upstream.ts', 'src/lifetime.ts', 'src/store.ts', 'src/config.ts', 'src/logs.ts'],
+    ignores: ['src/connect.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', staticImports,
+        { selector: String.raw`Literal[value=/settings\.(local\.)?json/], TemplateElement[value.raw=/settings\.(local\.)?json/]`,
+          message: 'Only src/connect.ts may name Claude Code settings files.' },
+      ],
+    },
+  },
+  {
+    files: ['src/**/*.{ts,js}'],
+    ignores: ['src/upstream.ts', 'src/lifetime.ts', 'src/store.ts', 'src/config.ts', 'src/logs.ts', 'src/connect.ts'],
     rules: {
       'no-restricted-globals': ['error', { globals: ['fetch'], checkGlobalObject: true }],
       'no-restricted-imports': ['error', { patterns: [kernel, files, ...outbound] }],
@@ -56,7 +67,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['src/store.ts', 'src/config.ts', 'src/logs.ts'],
+    files: ['src/store.ts', 'src/config.ts', 'src/logs.ts', 'src/connect.ts'],
     rules: {
       'no-restricted-globals': ['error', { globals: ['fetch'], checkGlobalObject: true }],
       'no-restricted-imports': ['error', { patterns: [kernel, ...outbound] }],

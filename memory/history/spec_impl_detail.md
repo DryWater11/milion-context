@@ -7,6 +7,16 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P3 step 3 · Settings editor
+
+- **Summary:** One command connects Claude Code to the proxy, and the same tool disconnects it without a trace in the settings file.
+- **Changes:** new `src/connect.ts`, `tests/connect.test.ts`; `src/cli.ts` (`on`, `off`), `src/config.ts` and `src/store.ts` (shared helpers), `eslint.config.js` (only the settings editor may name
+  Claude Code's settings files); [claude-code.md](../arch/claude-code.md). Built by pi.
+- **Decisions:** the hook uses Claude Code's exec form, because it needs no quoting and no shell. Plain `mc on` is refused at the home folder. A pending record belongs to the new connection if the file
+  holds its base URL, or its hook if the preceding record did not already claim that hook. Not handled: numbers beyond double precision and duplicate keys, and a temporary file left when the process is killed between write and rename.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 253/255, 0 failures, 2 skipped; kernel tests 1706/1706. Three review rounds; the fix from the last was checked by the orchestrator only, and the user accepted it.
+- **Issues and follow-ups:** open: both symbolic link tests are skipped on this machine (`EPERM`). The live tests were not run.
+
 ## 2026-12-24 · P3 step 2 · Proxy lifetime
 
 - **Summary:** One command starts the proxy in the background, another stops it, and it keeps its own log.

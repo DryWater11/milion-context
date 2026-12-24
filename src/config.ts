@@ -21,31 +21,40 @@ function mainCheckout(gitFile: string) {
   if (basename(directory) === '.git') return dirname(directory);
 }
 
+export function projectRoot(cwd: string) {
+  return search(cwd, false);
+}
+
 function projectFile(cwd: string) {
+  return search(cwd, true);
+}
+
+function search(cwd: string, config: boolean) {
   let root: string | undefined;
   let dir = resolve(cwd);
   for (;;) {
     const path = join(dir, projectName);
-    if (lstatSync(path, { throwIfNoEntry: false })) return path;
+    if (config && lstatSync(path, { throwIfNoEntry: false })) return path;
     if (!root) {
       const git = join(dir, '.git');
       const stat = statSync(git, { throwIfNoEntry: false });
-      if (stat?.isFile()) {
-        const main = mainCheckout(git);
+      if (stat) {
+        const main = stat.isFile() ? mainCheckout(git) : undefined;
+        if (!config) return main ?? dir;
         if (main) {
           root = main;
           dir = main;
           continue;
         }
+        root = dir;
       }
-      if (stat) root = dir;
     }
-    if (dir === dirname(dir)) return join(root ?? cwd, projectName);
+    if (dir === dirname(dir)) return config ? join(root ?? cwd, projectName) : cwd;
     dir = dirname(dir);
   }
 }
 
-function object(value: unknown): value is Fields {
+export function object(value: unknown): value is Fields {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -92,9 +101,16 @@ function validate(path: string, data: Fields, global: boolean): FileConfig {
   return data;
 }
 
-function read(path: string) {
-  if (!lstatSync(path, { throwIfNoEntry: false })) return {};
-  const bytes = readFileSync(path);
+function read(path: string): Fields {
+  return lstatSync(path, { throwIfNoEntry: false }) ? parseObject(path, readFileSync(path)).data : {};
+}
+
+// Rename beside the target, not over a link to a dotfiles checkout.
+export function writeTarget(path: string) {
+  return lstatSync(path, { throwIfNoEntry: false }) ? realpathSync(path) : path;
+}
+
+export function parseObject(path: string, bytes: Buffer) {
   let raw: string;
   try { raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { throw new Error(`${path}: root: invalid UTF-8`); }
@@ -102,7 +118,7 @@ function read(path: string) {
   // JSON.parse errors can quote credentials from the file.
   try { data = JSON.parse(raw); } catch { throw new Error(`${path}: root: invalid JSON`); }
   if (!object(data)) throw new Error(`${path}: root: expected an object`);
-  return data;
+  return { data, raw };
 }
 
 function display(value: Settings[keyof Settings]) {
@@ -167,8 +183,7 @@ export function createConfig(home = homedir()) {
     }
     validate(path, data, global);
     try {
-      // Rename beside the target, not over a link to a dotfiles checkout.
-      const target = lstatSync(path, { throwIfNoEntry: false }) ? realpathSync(path) : path;
+      const target = writeTarget(path);
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
       atomic(target, JSON.stringify(data, null, 2) + '\n', 'config');
     } catch (error) {

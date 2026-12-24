@@ -7,7 +7,7 @@ renamed.
 
 | File | What it does | Main items | Spec |
 |---|---|---|---|
-| `src/cli.ts` | The `mc` command: `--version`, `config`, `start`, `stop`, and `serve` with its options, request log and stop | `serve`, `configure` | [forwarding.md](arch/forwarding.md) |
+| `src/cli.ts` | The `mc` command: `--version`, `on`, `off`, `config`, `start`, `stop`, and `serve` with its options, request log and stop | `serve`, `configure` | [forwarding.md](arch/forwarding.md) |
 | `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
 | `src/claude-code.ts` | Reads Claude Code's headers: which requests are compressed, and the session key | `route`, `uncompressible` | [claude-code.md](arch/claude-code.md) |
 | `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine` | [compression.md](arch/compression.md) |
@@ -26,6 +26,7 @@ renamed.
 | `src/loop.ts` | Joins upstream rounds into one reply, streamed or not | `relayStream`, `relayMessage` | [compression.md](arch/compression.md) |
 | `src/config.ts` | The config files: read, validate, resolve per project and model, edit | `createConfig`, `UsageError` | [config.md](arch/config.md) |
 | `src/settings.ts` | The settings and their defaults | `defaults`, `Settings` | [config.md](arch/config.md) |
+| `src/connect.ts` | `mc on` and `mc off`: edits Claude Code's settings and keeps the record to undo it | `connect` | [claude-code.md](arch/claude-code.md) |
 | `src/lifetime.ts` | `mc start` and `mc stop`; asks the running proxy who it is | `start`, `stop`, `status` | [lifetime.md](arch/lifetime.md) |
 | `src/control.ts` | The control address `/_mc/` inside the proxy | `control`, `reserved` | [lifetime.md](arch/lifetime.md) |
 | `src/logs.ts` | The background proxy's daily log files | `createLogs` | [lifetime.md](arch/lifetime.md) |
@@ -55,6 +56,7 @@ renamed.
 | `tests/kernel.test.ts` | Imports the four kernel entry points as built and calls them | — | [spec_test.md](spec_test.md) |
 | `tests/serve.test.ts` | Runs `mc serve` as a process: options, taken port, log content, upstream proxy, stopping | — | [forwarding.md](arch/forwarding.md) |
 | `tests/config.test.ts` | Config files, precedence, project search, `mc config`, overlapping projects | — | [config.md](arch/config.md) |
+| `tests/connect.test.ts` | `mc on` and `mc off` over settings files, failed writes, worktrees, the start hook | — | [claude-code.md](arch/claude-code.md) |
 | `tests/lifetime.test.ts` | Start, stop, the control address and the logs, with real background proxies | — | [lifetime.md](arch/lifetime.md) |
 | `tests/proxy.test.ts` | Forwarding against local servers: bytes, headers, streaming, cancel, errors, upstream proxy | — | [forwarding.md](arch/forwarding.md) |
 | `tests/compress.test.ts` | Folding and joined replies against a scripted fake model | — | [compression.md](arch/compression.md) |

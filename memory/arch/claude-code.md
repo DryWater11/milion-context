@@ -2,7 +2,7 @@
 
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
-**Where.** Forwarding: [forwarding.md](forwarding.md). `mc on` and `mc off` are **planned** for M2. Facts are from the Claude Code docs
+**Where.** Forwarding: [forwarding.md](forwarding.md). `mc on` and `mc off`: `src/connect.ts`. Facts are from the Claude Code docs
 (`llm-gateway-protocol`, `env-vars`, `permission-modes`, `plugins-reference`), read on 2026-12-24 with 2.1.354 installed,
 unless marked **unverified**.
 
@@ -17,10 +17,20 @@ unless marked **unverified**.
 |---|---|
 | `env.ANTHROPIC_BASE_URL` | Routes the traffic. Alone, it keeps the user's claude.ai login as the active credential |
 | `env.CLAUDE_CODE_GATEWAY_HINT_HEADERS` = `1` | Makes Claude Code label each request; off by default on a custom URL |
-| `env.DISABLE_AUTO_COMPACT` = `1` | Keeps Claude Code's own compaction from competing with the model's; set by hand until M2 |
-| one `SessionStart` hook | Starts the proxy when it is down. The port is fixed, so the URL never needs rewriting |
+| `env.DISABLE_AUTO_COMPACT` = `1` | Keeps Claude Code's own compaction from competing with the model's |
+| one `SessionStart` hook | Runs `mc start`. In exec form with full paths to Node and `src/cli.ts`, so it needs no shell; after moving either, run `mc on` again |
 
 A plugin cannot do this alone: the documented plugin manifest has no field that sets Claude Code's own environment.
+
+### Connecting and disconnecting
+
+- The project file is the one Claude Code reads: at the git root, or the main checkout's for a linked worktree. `--global` follows `CLAUDE_CONFIG_DIR`. At the home folder plain
+  `mc on` is refused, because `.claude` there holds the personal settings.
+- `mc on` refuses a file that is not strict JSON and any of the three keys with another value, shown without URL paths or credentials. Entries that already had our value are not ours.
+- **The record**, `~/.local/share/milion-context/connections/<hash of the settings path>.json`, holds the original bytes, what was written and which entries are ours. It is written before the settings
+  file, marked pending with the hash of the file as it was, and finalized after. A pending record is resolved against the file as it is now.
+- `mc off` restores the original bytes, or deletes a file `mc on` created, if nothing changed since; otherwise it removes only our unchanged entries and says which it left. It does not stop the proxy.
+- Running `mc on` again updates the port and the hook and keeps the first original.
 
 ### Which requests are compressed
 
@@ -40,6 +50,7 @@ Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-too
   `dangerous-tool-use-2026-09-03`), the `safeguards` body field, the reply's `safeguard_results`, and tool-use IDs
   are never dropped or rewritten.
 - `Authorization` and the rest of `anthropic-beta` are forwarded, or the subscription login stops working.
+- Settings change only through `mc on` and `mc off`, and `mc off` never undoes an edit made by someone else.
 - Header and body fields are open lists: an unknown one is forwarded, never rejected.
 
 ## Traps
@@ -52,7 +63,12 @@ Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-too
   compaction does not compete with the model's.
 - **That a `SessionStart` hook finishes before the first model request is unverified.** billion-context relies on it.
 
+- **A write can fail between the record and the settings file, or right after it.** Then the record and the file disagree; dropping the record there once left the proxy's URL in the settings for good.
+- **Large numbers and duplicate keys** in a settings file do not survive an edit, because the file goes through `JSON.parse`; only the exact restore keeps them.
+
 ## Tests
+
+`tests/connect.test.ts`: the real CLI over settings files in a temporary home, with writes that fail on purpose.
 
 `npm run test:live`: streaming, a tool, a subagent, auto mode, a compression, and a restart with `claude --resume`, with the installed Claude Code. It checks that the
 `safeguard_results` for a tool call arrive on a joined reply.

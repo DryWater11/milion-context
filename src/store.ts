@@ -6,7 +6,7 @@ import { hydrate, type Snapshot, type Store } from './engine/session.ts';
 import type { Body } from './engine/host.ts';
 import type { Write } from './engine/restore.ts';
 
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+export const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const safe = (id: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(id) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(id);
 
 function projectOf(body: Body) {

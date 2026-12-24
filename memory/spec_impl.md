@@ -6,6 +6,12 @@
 
 ## History
 
+**2026-12-24 · P3 step 3 · Settings editor**
+- `mc on` connects a project or, with `--global`, every project; `mc off` restores the settings file byte for byte, or removes only our entries if it was edited since.
+- The start hook runs without a shell. An interrupted `mc on` can be undone.
+- Not tested here: settings files that are symbolic links. `mc on` has not been run on real settings yet.
+- Tests 253/255 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
+
 **2026-12-24 · P3 step 2 · Proxy lifetime**
 - `mc start` brings up one hidden background proxy and does nothing when it is up; `mc stop` ends it, and refuses while requests run unless forced.
 - The proxy says who it is under `/_mc/`, closed to web pages and never forwarded. The background proxy logs to daily files, kept 7 days, with shortened session IDs.
@@ -61,11 +67,6 @@
 - All 18 comparisons still differ and are `todo` with the step that must fix each; re-recording changes nothing.
 - It showed that large-result storage and image shrinking are off on the user's machine. The user decided: build both, off by default; no `acp_cache`.
 - Tests 41/41 plus 18 todo, kernel tests 1706/1706, typecheck and lint clean.
-
-**2026-12-24 · P2 step 1 · Compress, end to end**
-- The model's `compress` calls run inside the proxy, and the rounds are joined into one reply; state is in memory.
-- Works live in auto mode with `safeguard_results` intact, so ADR 0002 stands.
-- Tests 40/40, kernel tests 1706/1706, typecheck and lint clean. Prompt, nudges and markers do not match billion-context yet (steps 2–4).
 
 ## Plans
 
@@ -130,9 +131,7 @@ billion-context's sessions, changing Claude Code's own `cleanupPeriodDays`.
 - Claude Code excludes `settings.local.json` from git only when it writes the file itself. `mc on` warns when git does not ignore the file.
 
 **Steps**
-3. Settings editor: `mc on` and `mc off` with the record and the start hook, tested over settings files with foreign keys, unusual formatting, a later edit, an existing base URL,
-   comments (refused) and no file; a lint rule keeps settings writes in this module · one-way · blocked by: none · verify: `node --test tests/connect.test.ts` and `npm run lint` exit 0
-4. `mc status` · two-way · blocked by: 3 · verify: `node --test tests/status.test.ts` exits 0
+4. `mc status` · two-way · blocked by: none · verify: `node --test tests/status.test.ts` exits 0
 5. Session list, delete and expiry; a test searches the whole data folder, logs included, for the full session ID after a delete · two-way · blocked by: none ·
    verify: `node --test tests/session-commands.test.ts tests/sessions.test.ts` exits 0
 6. Live acceptance in a temporary project: `mc on`, the start hook brings the proxy up before the first model request, a project value is in effect, `mc off`
