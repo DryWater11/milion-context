@@ -3,8 +3,12 @@
 Part of the spec; index in [SPEC.md](SPEC.md).
 
 **The same compression** (success criterion 1 in [vision.md](vision.md)) means what billion-context 0.1.219 does for Claude Code in proxy mode with the
-user's settings. `tests/replay.test.ts` checks it ([spec_test.md](spec_test.md)). Every known difference is in this table; a new one needs the user's
-approval.
+user's settings. `tests/replay.test.ts` checks it ([spec_test.md](spec_test.md)). Every known difference is in one of the two lists below; a new
+one needs the user's approval.
+
+## By design
+
+Scope, safety and storage choices.
 
 | billion-context 0.1.219 | milion-context |
 |---|---|
@@ -17,9 +21,18 @@ approval.
 | Optional features that are off with the user's settings | Not built, except large-result storage and image shrinking |
 | Offers `acp_cache`, a report on prompt-cache hits | Not built |
 | Offers `acp_read_original_image` even when `jimp` is missing and nothing can be shrunk | Offered only with image shrinking on |
-| Its automatic cache marks ignore the client's `system` marks and can exceed the API's limit of 4 | Counts every mark and stays within 4 |
 | `decompress` writes to any path the model names and overwrites files there | Always a new file in our own folder; the model's path only supplies the name |
 | `acp_status` names billion-context, its SQLite storage and its cache routing | Names milion-context and leaves those lines out |
+| Exports a large result or an original image to a shared `retrieve/` folder | To the session's own `exports/` folder; a different file of that name is never overwritten |
+| A range restore called together with a harness tool is delivered late, in some later loop round | Not delivered, like the result of every other own tool in such a reply |
+
+## Bug fixes
+
+billion-context gets these wrong; copying it would copy the bug. When a newer version is ported, check whether it still does.
+
+| Bug in billion-context 0.1.219 | milion-context |
+|---|---|
+| Its automatic cache marks ignore the client's `system` marks and can exceed the API's limit of 4 | Counts every mark and stays within 4 |
 | After a round in which every call failed, the request ends with an assistant message, which the API rejects | The calls and their full results are sent as usual |
 | The filter for imitated tags can delete real text, such as code comparing with a variable named like a tag | A tag's attributes must be `tokens`, `type` or `time`; when in doubt the text stays |
 | Puts an old 1-hour cache mark back into a `/compact` request that uses 5-minute marks, which the API rejects | An added mark takes the lifetime of the mark before it |
@@ -27,9 +40,7 @@ approval.
 | Tries only the closest session as the parent of a fork whose recent history changed | Tries every saved session and takes the longest match |
 | After `/compact`, a block stays when any of its messages is still present | It stays only when all of them are |
 | Overlapping requests: the reply that ends last sets the context size | Only the newest request's reply does |
-| Exports a large result or an original image to a shared `retrieve/` folder | To the session's own `exports/` folder; a different file of that name is never overwritten |
 | Shrinks an image in a protected message, whose note then names a reference that cannot be read | Sent unshrunk |
-| A range restore called together with a harness tool is delivered late, in some later loop round | Not delivered, like the result of every other own tool in such a reply |
 
 ## About the reference
 
