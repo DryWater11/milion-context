@@ -27,6 +27,9 @@ state and pass it to forks; `src/store.ts` saves it.
 - **Nudges** are a trailing user message in the request only. A nudged request answered with a 4xx takes back the "shown" stamps and holds nudges
   until a request succeeds.
 - **`decompress` returns a copy**; the block stays folded. Long content, images and `toFile` go to a new file in the session's `exports/`.
+- **Large-result storage** (`largeResults` in `src/settings.ts`, off). Tool results of 4000 tokens or more are sent as an `[acp-stored …]` placeholder;
+  the kernel's content store holds the originals in `state.json`, saved before the placeholder goes upstream. `acp_retrieve` is offered only
+  while it is on. Switched off again, the originals are sent and stored ones are kept.
 - **Markers.** Each of our calls shows the user an `[ACP]` text block. The harness sends it back as model text, so the exact strings we wrote are removed from
   assistant messages before anything else runs.
 - **The text filter** removes message tags and `[ACP]` lines the model imitates, from streamed text only, never from thinking or tool input.
@@ -40,7 +43,7 @@ state and pass it to forks; `src/store.ts` saves it.
 |---|---|
 | `state.json` | Version, SHA-256 digest and everything needed to continue. Its rename is the commit point of a save |
 | `meta.json` | IDs, project, directory, times, model, and the history fingerprint that fork matching reads |
-| `exports/` | Files written by `decompress` |
+| `exports/` | Files written by `decompress` and `acp_retrieve` |
 | `agents/<agent-id>/` | The same for one subagent |
 
 - State is loaded for each request. Overlapping requests of a session share one live copy; a deletion or failed save retires it.
@@ -82,4 +85,4 @@ state and pass it to forks; `src/store.ts` saves it.
 ## Tests
 
 `tests/compress.test.ts` with a scripted fake model; `tests/requests.test.ts`, `tests/budget.test.ts`, `tests/marks.test.ts` and
-`tests/receipts.test.ts` for the parts; `tests/tools.test.ts` for the other tools, markers and exports; `tests/filter.test.ts` for the text filter; `tests/sessions.test.ts` for the folders; `tests/replay.test.ts` against billion-context; `live compress in auto mode` in `tests/live.ts` with real Claude Code.
+`tests/receipts.test.ts` for the parts; `tests/tools.test.ts` for the other tools, markers and exports; `tests/filter.test.ts` for the text filter; `tests/sessions.test.ts` for the folders; `tests/large-results.test.ts` for large-result storage; `tests/replay.test.ts` against billion-context; `live compress in auto mode` in `tests/live.ts` with real Claude Code.

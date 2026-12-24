@@ -1,6 +1,6 @@
-import { BLOCKED_REF, highestUsedIndex, indexToRef, type CoreMessage } from '#acp-kernel';
+import { BLOCKED_REF, createContentStore, highestUsedIndex, indexToRef, type CoreMessage } from '#acp-kernel';
 import { canonicalToolArgs, hashId, type AnthropicWireMessage } from '#acp-kernel/wire';
-import { hydrate, newSession, snapshot, type Candidate, type Session } from './session.ts';
+import { hydrate, keepContent, newSession, snapshot, type Candidate, type Session } from './session.ts';
 
 const canonical = (value: unknown) => canonicalToolArgs(typeof value === 'string' ? value : JSON.stringify(value ?? {}));
 function textOf(value: unknown) {
@@ -86,6 +86,18 @@ function reserve(session: Session, highest: number) {
   if (highest > highestUsedIndex(refs)) refs.byRaw[floor] = indexToRef(highest);
 }
 
+// Copy only live aliases and the originals they still reference. Several refs can share one hash.
+function inheritContent(session: Session, source: Session) {
+  if (!source.contentStore) return;
+  const store = createContentStore();
+  for (const [ref, entry] of Object.entries(source.contentStore.byRef)) {
+    if (session.state.messageRefs.byRaw[entry.rawId] !== ref) continue;
+    store.byRef[ref] = { ...entry };
+    store.byHash[entry.hash] = source.contentStore.byHash[entry.hash]!;
+  }
+  keepContent(session, store);
+}
+
 // fork-adoption.ts: a rewind can reactivate an absent block, but never an
 // expanded or consumed one. Carry tier descendants as inactive records.
 export function adopt(msgs: CoreMessage[], parent: Session, weak: boolean) {
@@ -115,6 +127,7 @@ export function adopt(msgs: CoreMessage[], parent: Session, weak: boolean) {
     const tokens = source.tokenSnapshot[ref];
     if (tokens !== undefined) state.tokenSnapshot[ref] = tokens;
   }
+  inheritContent(child, parent);
   const seeded = Object.keys(state.messageRefs.byRaw).length;
   if (weak && seeded < msgs.length) state.suppressMintingOnce = true;
   if (!seeded && !roots.length) {
@@ -170,6 +183,7 @@ export function compact(previous: Session, msgs: CoreMessage[], main: boolean): 
     dead.add(ref);
   }
   if (dead.size) state.deadRefs = [...dead].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  inheritContent(session, previous);
   reserve(session, highest);
   return session;
 }

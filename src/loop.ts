@@ -1,6 +1,6 @@
 import { createFilter } from './filter.ts';
 import type { IncomingMessage } from 'node:http';
-import { isOwnTool, type Block, type Body, type OwnCall, type Turn } from './engine/host.ts';
+import type { Block, Body, OwnCall, Turn } from './engine/host.ts';
 
 export const maxRounds = 10;
 
@@ -115,7 +115,7 @@ export async function relayStream({ turn, send, write }: Exchange, first: Incomi
           continue;
         case 'content_block_start': {
           const block = { ...event.content_block! };
-          const own = block.type === 'tool_use' && isOwnTool(block.name);
+          const own = block.type === 'tool_use' && turn.isOwnTool(block.name);
           const events = block.type === 'tool_use' && !own ? [event] : undefined;
           if (events) result.harness.push(events);
           const filter = block.type === 'text' ? createFilter() : undefined;
@@ -181,7 +181,7 @@ export async function relayMessage({ turn, send }: Omit<Exchange, 'write'>, firs
   for (let round = 1; ; round++) {
     const message = JSON.parse(await text(reply)) as Json & { content: Block[]; usage?: Json };
     turn.usage(contextTokens(message.usage ?? {}));
-    const own = message.content.filter(block => block.type === 'tool_use' && isOwnTool(block.name));
+    const own = message.content.filter(block => block.type === 'tool_use' && turn.isOwnTool(block.name));
     content.push(...message.content.filter(block => block.type !== 'tool_use'));
     const outcomes = message.stop_reason === 'tool_use'
       ? turn.run(own.map(block => ({ id: block.id as string, name: block.name as string, json: JSON.stringify(block.input) }))) : [];

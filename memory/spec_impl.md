@@ -6,6 +6,12 @@
 
 ## History
 
+**2026-12-24 · P2 step 6 · Large-result storage**
+- Off by default. When on, tool results of about 4000 tokens or more are replaced by a short placeholder, and `acp_retrieve` returns the original.
+- Originals live in the session's `state.json`; retrieved large ones go to its `exports/`. `decompress` can restore part of a block.
+- The last replay case passes, so no comparison is `todo`. Two new accepted differences: export location, range restore beside a harness tool.
+- Tests 170/170, kernel tests 1706/1706, typecheck and lint clean; the live compress test and a real session with storage on pass.
+
 **2026-12-24 · P2 step 5 · Session folders**
 - Each session's state, info file, exports and subagents live in one folder under `~/.local/share/milion-context/sessions/`.
 - Compression survives a proxy restart, resume and fork; `/compact` drops old blocks; a damaged state file stops only that session.
@@ -56,11 +62,6 @@
 - billion-context's kernel 0.0.223 is copied unmodified into `vendor/acp-kernel` and compiled by `npm ci`;
   `scripts/update-kernel.ts` replaces it from a tag.
 - Git tree hash equals upstream's; kernel tests 1706/1706, own tests 3/3, typecheck and lint clean.
-
-**2026-12-24 · setup · impl-pi variant added**
-- `/impl-pi` runs a plan with pi building and a separate pi session reviewing; the main thread orchestrates, checks,
-  records and commits. `/impl` stays.
-- Builder run and follow-up in the same session tested in a scratch repo: both correct, nothing committed by pi.
 
 ## Plans
 
@@ -119,6 +120,8 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 | Tries only the closest session as the parent of a fork whose recent history changed | Tries every saved session and takes the longest match |
 | After `/compact`, a block stays when any of its messages is still present | It stays only when all of them are |
 | Overlapping requests: the reply that ends last sets the context size | Only the newest request's reply does |
+| Exports a large result to a shared `retrieve/` folder | To the session's own `exports/` folder; a different file of that name is never overwritten |
+| A range restore called together with a harness tool is delivered late, in some later loop round | Not delivered, like the result of every other own tool in such a reply |
 
 **Facts, 2026-12-24.** Source: tag v0.1.219 of `github.com/ranxianglei/billion-context`.
 - Request side: `src/server/prepare-anthropic.ts`. Loop: `src/loop/core.ts`, `src/loop/adapter-anthropic.ts`. Tools: `applyRanges` in `src/stream.ts`,
@@ -131,13 +134,11 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 - Claude Code puts `system` messages inside `messages` and moves its `cache_control` marks each turn.
 
 **Steps**
-6. Large-result storage and `acp_retrieve`, off by default; its replay case is recorded with the feature on · two-way · blocked by: none ·
-   verify: `node --test tests/replay.test.ts tests/large-results.test.ts` exits 0 with no `todo` for step 6
 7. Image shrinking and `acp_read_original_image`, off by default; adds its replay case, recorded with the feature on and `jimp` available
    to a copy of billion-context, never to the user's install · two-way · blocked by: none · verify: `node --test tests/replay.test.ts tests/images.test.ts` exits 0 with no
    `todo` left
 8. Live acceptance: in one real session the model compresses, decompresses and searches; the proxy restarts; after `claude --resume` the
-   compressed history is still in effect; a damaged state file shows its error once, without retries · two-way · blocked by: 6, 7 · verify:
+   compressed history is still in effect; a damaged state file shows its error once, without retries · two-way · blocked by: 7 · verify:
    `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808 npm run test:live`, `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:kernel` all exit 0
 
 **Done when.** M1's acceptance criteria hold, no replay case is `todo`, and every allowed difference is in the table above.

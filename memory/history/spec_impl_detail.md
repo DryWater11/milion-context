@@ -7,6 +7,21 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P2 step 6 · Large-result storage
+
+- **Summary:** With the switch on, large tool results are sent as a placeholder and the model fetches the original when it needs it.
+- **Changes:** `src/settings.ts` (`largeResults`, false), `src/proxy.ts`, `src/loop.ts`, `src/store.ts`, `src/engine/host.ts`, `session.ts`, `adoption.ts`,
+  `restore.ts`, `inject.ts`, `markers.ts`, `receipt.ts`, `status.ts`; new `tests/large-results.test.ts`; the `todo` mechanism removed from
+  `tests/replay.test.ts` and `tests/replay-driver.ts`. Built by pi. The storage itself is the kernel's.
+- **Decisions:** exports go to the session's own folder, because the reference names them only by message reference. With storage switched off again, the
+  originals from Claude Code's history are sent and `decompress` puts them back into archived blocks; the saved originals are kept.
+  Two accepted differences, in the plan's table.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 170/170, no `todo`; kernel tests 1706/1706; live compress test passes; a real session with
+  storage on (placeholder, `acp_retrieve` with export, compress, `/compact`) works.
+- **Issues and follow-ups:** after a rewind, a different command with identical large output keeps the old command in its placeholder (kernel behavior;
+  the text is right). Exported files stay until the session folder is deleted. `search_context` does not find text that is only in a stored large
+  result of a folded block. After switching off, `decompress` can replace a quoted exact placeholder of a small result by its original.
+
 ## 2026-12-24 · P2 step 5 · Session folders
 
 - **Summary:** Compression state is saved in one folder per session and survives a restart, a resume, a fork and a killed proxy.

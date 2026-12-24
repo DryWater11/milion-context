@@ -1,5 +1,6 @@
 import {
   activeBlocks, highestUsedIndex, createCore, defaultConfig, defaultCountTokens,
+  applyRetrieve, DEFAULT_CCR_CONFIG, noteRetrieval, storeCoveredOriginals,
   hideConsumedCompressCalls, parseCompressArgs, type CoreMessage,
 } from '#acp-kernel';
 import { anthropicToCore, coreToAnthropic, type AnthropicRequestBody, type AnthropicWireMessage, type BiliMessage } from '#acp-kernel/wire';
@@ -8,11 +9,10 @@ import { capture, restore, search, argumentsOf, type Write } from './restore.ts'
 import { compacted, lateMarkers, markers, strip } from './markers.ts';
 import { settings } from '../settings.ts';
 import { noOp, receipt, recovery } from './receipt.ts';
-import { inject } from './inject.ts';
+import { inject, isOwnTool } from './inject.ts';
 import { finish } from './marks.ts';
 import { adopt, compact, history } from './adoption.ts';
-import { newSession, snapshot, type Store } from './session.ts';
-export { isOwnTool } from './inject.ts';
+import { keepContent, newSession, snapshot, type Store } from './session.ts';
 
 export type Body = AnthropicRequestBody;
 export interface Block { type: string; [key: string]: unknown }
@@ -115,9 +115,10 @@ function signature({ call }: Outcome) {
   return `${call.name}:${json}`;
 }
 
-export function createEngine(write: Write = () => { throw new Error('No export writer'); }) {
+export function createEngine(write: Write = () => { throw new Error('No export writer'); }, largeResults = settings.largeResults) {
   const core = createCore({ timestamps: true });
   const config = defaultConfig(settings.modelContextLimit, {
+    ccr: { ...DEFAULT_CCR_CONFIG, enabled: largeResults },
     nudge: {
       ...defaultConfig(settings.modelContextLimit).nudge,
       maxContextLimitPct: settings.maxContextPct,
@@ -139,7 +140,9 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const { msgs, cacheControls } = anthropicToCore(inbound);
     const previous = saved ?? (match ? adopt(msgs, match.parent, match.weak) : newSession());
     const current = compact(previous, msgs, lane === undefined);
-    if (current !== previous) for (const line of lateMarkers.values()) current.emitted.add(line);
+    if (current !== previous) {
+      for (const [name, line] of lateMarkers) if (isOwnTool(name, largeResults)) current.emitted.add(line);
+    }
     if (store) store.current = current;
     else sessions.set(key, current);
     if (affinity && !lane) current.chain = affinity.chain;
@@ -153,13 +156,16 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const { budget, nudge, receipts } = current;
     let records: CoreMessage[] = [];
     let nextRecord = 0;
+    const injections = new Map<string, CoreMessage>();
+    const content = () => largeResults ? current.contentStore : undefined;
 
     function fold(first: boolean) {
       const count = first ? budget.count(inbound, msgs) : { tokenCount: budget.baseline() };
       const turn = core.processTurn({
         messages: msgs, state: current.state, config, renderTags: 'text-only',
-        ...count,
+        ...count, contentStore: content(),
       });
+      if (largeResults && !stale()) keepContent(current, turn.contentStore);
       current.state = turn.state;
       return { ...turn, messages: turn.messages.filter(m => !drop.has(m.id)), tokenCount: count.tokenCount };
     }
@@ -178,7 +184,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const turn = fold(true);
     if (current.held) restoreStamps();
     let view = turn.messages.length ? turn.messages : msgs;
-    const common = inject(original);
+    const common = inject(original, largeResults);
     const marks = current.mark(original, turn.messages, cacheControls, common.system);
     const added = new Set<unknown>();
     for (const [id, mark] of marks.cacheControls) if (!cacheControls.has(id)) added.add(mark);
@@ -190,25 +196,49 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     current.analysis.observe(turn, outbound !== messages);
     save();
 
+    // billion-context store.ts executeRetrieve: delivery is the tool result itself, never a system message.
+    function retrieve(args: Record<string, unknown>) {
+      const { archive } = current;
+      const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+      const late = stale();
+      if (!late) archive.retrieveCalls = (archive.retrieveCalls ?? 0) + 1;
+      if (!ref) return { ok: false, text: '[acp_retrieve FAILED: ref (an mNNNNN id) is required]' };
+      const result = applyRetrieve({ ref, store: current.contentStore!, exportDir: store?.exportDir });
+      if (late && result.ok && result.export) {
+        return { ok: false, text: '[acp_retrieve FAILED: result too large and history was compacted meanwhile.]' };
+      }
+      if (result.ok && !late) {
+        archive.retrieveHits = (archive.retrieveHits ?? 0) + 1;
+        current.state = noteRetrieval(current.state);
+        if (result.export && !store!.writeResult(ref, result.export.text)) {
+          return { ok: false, text: `[acp_retrieve FAILED: could not write ${result.export.path} — head preview follows]\n${result.entry.head}` };
+        }
+        archive.retrieveDelivered = (archive.retrieveDelivered ?? 0) + 1;
+      }
+      return { ok: result.ok, text: result.toolResultText };
+    }
+
     function execute(call: OwnCall) {
       if (call.name === 'compress') return compress(call);
       const args = argumentsOf(call.json);
+      if (largeResults && call.name === 'acp_retrieve') return retrieve(args);
       if (call.name === 'acp_status') return status(args, {
         core, config, state: current.state, view, msgs, billed: budget.status(), body, analysis: current.analysis,
-        measuredAt: current.measuredAt || undefined, restores: current.archive.restores, ...receipts.breaker(),
+        measuredAt: current.measuredAt || undefined, ...current.archive, contentStore: content(), ...receipts.breaker(),
       });
       if (call.name === 'search_context') {
         const id = typeof args.conversation_id === 'string' ? args.conversation_id.trim() : '';
         const target = !id || id === key || id.toLowerCase() === 'current' ? current : store ? store.find(id) : sessions.get(id);
-        const result = target ? search(target.archive, target.state, args, target === current ? '' : id)
+        return target ? search(target.archive, target.state, args, target === current ? '' : id)
           : { ok: false, text: `[search_context FAILED: unknown session "${id}"]` };
-        // Search bounds individual snippets, but not the requested hit count or echoed query.
-        if (stale() && result.text.length > 10000) {
-          return { ok: false, text: '[search_context FAILED: result too large and history was compacted meanwhile.]' };
-        }
-        return result;
       }
-      return restore(current.archive, current.state, args, stale() ? undefined : store?.write ?? write, msgs);
+      const result = restore(current.archive, current.state, args, stale() ? undefined : store?.write ?? write, msgs, current.contentStore, largeResults);
+      const { injection } = result;
+      if (injection && !injections.has(injection.id)) {
+        injections.set(injection.id, injection);
+        current.archive.rangeRestores = (current.archive.rangeRestores ?? 0) + 1;
+      }
+      return result;
     }
 
     function compress(call: OwnCall) {
@@ -216,7 +246,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       const parsed = parseCompressArgs(call.json, { callId: call.id });
       const { ranges } = parsed;
       const visible = view;
-      const hint = (retry = false) => recovery(core, config, visible, msgs, current.state, budget.status(), retry);
+      const hint = (retry = false) => recovery(core, config, visible, msgs, current.state, budget.status(), retry, content());
       if (!ranges.length) return { ok: false, text: receipts.parse(parsed.diagnostics, hint) };
       const reversed: string[] = [];
       for (const r of ranges) {
@@ -246,6 +276,10 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       }
       if (touched && replaced <= cost) return { ok: false, text: receipts.noShrink(ranges, replaced - cost, reversed.join(', ')) };
       capture(current.archive, before, state, visible);
+      if (largeResults) {
+        const created = state.blocks.filter(b => !prior.has(b.blockId)).map(b => b.blockId);
+        keepContent(current, storeCoveredOriginals(current.contentStore!, msgs, state, created, defaultCountTokens));
+      }
       current.analysis.commit(result.tokensCompressed);
       current.state = state;
       receipts.success(result.tokensCompressed - cost);
@@ -255,6 +289,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
 
     return {
       body,
+      isOwnTool: (name: unknown) => isOwnTool(name, largeResults),
       /** Only the initial request can carry the nudge, never a loop retry. */
       response(status: number) {
         if (status >= 400 && status < 500 && outbound !== messages) {
@@ -264,7 +299,13 @@ export function createEngine(write: Write = () => { throw new Error('No export w
         }
       },
       /** Runs our calls from one reply. */
-      run: (calls: OwnCall[]) => calls.map(call => ({ call, ...execute(call) })),
+      run: (calls: OwnCall[]) => calls.map(call => {
+        const result = execute(call);
+        if ((largeResults || call.name === 'search_context') && stale() && result.text.length > 10000) {
+          return { call, ok: false, text: `[${call.name} FAILED: result too large and history was compacted meanwhile.]` };
+        }
+        return { call, ...result };
+      }),
       feedback(results: Outcome[]) {
         const lines = stale() ? [...new Set(results.map(r => lateMarkers.get(r.call.name)!))] : markers(results, seen);
         for (const line of lines) current.emitted.add(line);
@@ -291,7 +332,9 @@ export function createEngine(write: Write = () => { throw new Error('No export w
         }
         const round = anthropicToCore({ messages: source }).msgs.map(message => ({ ...message, id: `mc_loop_${nextRecord++}` }));
         wire.remember(source, round);
-        records.push(...round);
+        // Range restores follow all call/receipt pairs and never take a message ref.
+        records.push(...round, ...injections.values());
+        injections.clear();
         if (!results.some(failed)) records = hideConsumedCompressCalls(current.state, records).messages;
         // loop/core.ts checks the receipt's first line only. refreshFolded commits
         // the entire kernel state (including stamps), but never appends a nudge.

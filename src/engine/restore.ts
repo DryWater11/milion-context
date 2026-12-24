@@ -1,15 +1,25 @@
 // Receipts and selection rules from billion-context 0.1.219, decompress-shared.ts and stream.ts.
 import {
   blockById, blockDocs, collectBlockContent, indexToRef, markBlockRestoredInline, parseBoundary, searchBlocks,
-  type CompressionBlock, type CompressionState, type CoreMessage, type SearchDoc,
+  buildStoredPlaceholder, RETRIEVE_TOOL_NAME, retrieveByRef, retrievedMessageId,
+  type CompressionBlock, type CompressionState, type CoreMessage, type MessageContentStore, type SearchDoc,
 } from '#acp-kernel';
 import { parseDataUrl, type BiliMessage } from '#acp-kernel/wire';
 import { dimensions } from './budget.ts';
 
 type View = { text: string; count: number };
 type Image = { ref: string; mediaType: string; base64: string };
-type Archive = { blocks: Record<string, { one: View | null; full: View }>; restores: number };
-type Result = { ok: boolean; text: string };
+export type RestoreStats = {
+  restores: number;
+  preciseRestores?: number;
+  rangeRestores?: number;
+  bytesSaved?: number;
+  retrieveCalls?: number;
+  retrieveHits?: number;
+  retrieveDelivered?: number;
+};
+type Archive = RestoreStats & { blocks: Record<string, { one: View | null; full: View }> };
+type Result = { ok: boolean; text: string; injection?: CoreMessage };
 export type Write = (id: string, body: string, target?: string, mediaType?: string) => { path: string } | { error: string };
 
 export function createArchive(): Archive {
@@ -41,14 +51,45 @@ export function argumentsOf(json: string): Record<string, unknown> {
   }
 }
 
+const unavailable = '[decompress FAILED: cannot export files because history was compacted meanwhile.]';
+
+function exportBody(id: string, header: string, body: string, target: string, write: Write | undefined) {
+  if (!target && body.length <= 10000) return null;
+  if (!write) return fail(unavailable);
+  const out = write(id, body, target || undefined);
+  if ('error' in out) return fail(out.error);
+  return ok(`${header}\nContent (${body.length} chars) written to: ${out.path}\nUse the read tool to access it.`);
+}
+
+// Locate unique whole records in the untouched archive, then splice from right to left.
+function expandStored(view: View, block: CompressionBlock, msgs: CoreMessage[], store: MessageContentStore) {
+  if (!view.text.includes('[acp-stored #')) return view.text;
+  const padded = `\n\n${view.text}\n\n`;
+  const edits: { at: number; length: number; original: string }[] = [];
+  const covered = new Set(block.effectiveMessageIds);
+  const history = new Map(msgs.map(m => [m.id, m]));
+  for (const [ref, entry] of Object.entries(store.byRef)) {
+    if (!covered.has(entry.rawId)) continue;
+    const label = entry.toolName ? `[tool • ${entry.toolName}]\n` : '[tool]\n';
+    const placeholder = buildStoredPlaceholder({ ...entry, ref, retrieveToolName: RETRIEVE_TOOL_NAME });
+    const record = `\n\n${label}${placeholder}\n\n`;
+    const at = padded.indexOf(record);
+    if (at < 0 || at !== padded.lastIndexOf(record)) continue;
+    const original = history.get(entry.rawId)?.text ?? store.byHash[entry.hash];
+    if (original !== undefined) edits.push({ at: at + label.length, length: placeholder.length, original });
+  }
+  return edits.sort((a, b) => b.at - a.at).reduce((text, { at, length, original }) =>
+    text.slice(0, at) + original + text.slice(at + length), view.text);
+}
+
 /** Raw history supplies this request's image index and the cache-miss fallback. */
-export function restore(archive: Archive, state: CompressionState, args: Record<string, unknown>, write: Write | undefined, msgs: CoreMessage[]): Result {
+export function restore(archive: Archive, state: CompressionState, args: Record<string, unknown>, write: Write | undefined,
+  msgs: CoreMessage[], contentStore?: MessageContentStore, largeResults = false): Result {
   if (args.imageRef != null && typeof args.imageRef !== 'string') {
     return fail('[decompress FAILED: imageRef must be a string (an mNNNNN ref or "list") — omit it to restore a text block]');
   }
   const ref = trim(args.imageRef);
   // Detached histories may still be read inline, never exported into the new generation.
-  const unavailable = '[decompress FAILED: cannot export files because history was compacted meanwhile.]';
   if (ref) {
     const result = restoreImage(ref, images(state, msgs), write ?? (() => ({ error: unavailable })));
     return !write && result.text.length > 10000 ? fail(unavailable) : result;
@@ -58,22 +99,24 @@ export function restore(archive: Archive, state: CompressionState, args: Record<
   const block = blockById(state, id);
   if (!block) return fail(!write && id.length > 10000 ? unavailable : `[Block ${id} not found]`);
   const start = trim(args.startId), end = trim(args.endId);
-  if (start && end) return fail('[decompress FAILED: range restore (startId/endId) requires CCR — enable compress.ccr.enabled]');
-  if (start || end) return fail('[decompress FAILED: startId and endId must be given together — pass both mNNNNN refs, or omit both to restore the whole block]');
+  const target = trim(args.toFile);
+  if (start || end) {
+    if (!start || !end) return fail('[decompress FAILED: startId and endId must be given together — pass both mNNNNN refs, or omit both to restore the whole block]');
+    if (!largeResults || !contentStore) return fail('[decompress FAILED: range restore (startId/endId) requires CCR — enable compress.ccr.enabled]');
+    const result = restoreRange(state, block, start, end, target, write, msgs, contentStore);
+    return !write && (result.text.length > 10000 || (result.injection?.text?.length ?? 0) > 10000) ? fail(unavailable) : result;
+  }
 
   const full = args.full === true || args.full === 'true';
   archive.restores++;
+  if (largeResults && coverage(state, block).text) archive.preciseRestores = (archive.preciseRestores ?? 0) + 1;
   const cached = archive.blocks[id];
   const view = cached ? (full ? cached.full : cached.one ?? cached.full) : collectBlockContent(state, block, msgs, { full });
-  const body = cached ? view.text : view.text || block.summary;
+  let body = cached ? view.text : view.text || block.summary;
+  if (cached && !largeResults && contentStore) body = expandStored(view, block, msgs, contentStore);
   const header = `[Block ${id} content — ${view.count} item(s)${full ? ', full' : ''}]`;
-  const target = trim(args.toFile);
-  if (target || body.length > 10000) {
-    if (!write) return fail(unavailable);
-    const out = write(id, body, target || undefined);
-    if ('error' in out) return fail(out.error);
-    return ok(`${header}\nContent (${body.length} chars) written to: ${out.path}\nUse the read tool to access it.`);
-  }
+  const exported = exportBody(id, header, body, target, write);
+  if (exported) return exported;
   if (!block.active) return ok(`${header}\n${body}`);
   const marked = markBlockRestoredInline(state, id);
   if (!block.restoredInline) state.blocks = marked.state.blocks;
@@ -82,6 +125,41 @@ export function restore(archive: Archive, state: CompressionState, args: Record<
     ? `compress("${span.restoredStartRef}–${span.restoredEndRef}", <fresh summary>)`
     : 'compress over the restored messages with a fresh summary';
   return ok(`${header}\n${body}\n\nRe-fold: call ${how} → updates block ${id} in place (same id, new summary).`);
+}
+
+function restoreRange(state: CompressionState, block: CompressionBlock, start: string, end: string, target: string,
+  write: Write | undefined, msgs: CoreMessage[], store: MessageContentStore): Result {
+  const a = parseBoundary(start), b = parseBoundary(end);
+  if (a?.kind !== 'message' || b?.kind !== 'message') {
+    return fail(`[decompress FAILED: startId/endId must be mNNNNN message refs (got "${start}", "${end}") — block ids (bN) are not valid here]`);
+  }
+  if (a.numericId > b.numericId) return fail(`[decompress FAILED: startId ${start} is after endId ${end} — swap them]`);
+  const { blockId: id } = block;
+  const { ids, text } = coverage(state, block);
+  if (!ids.length) return fail(`[decompress FAILED: ${id} has no per-message coverage recorded (older block) — use plain decompress {blockId} for the whole block]`);
+  const picked = ids.filter(({ num }) => num >= a.numericId && num <= b.numericId);
+  if (!picked.length) return fail(`[decompress FAILED: ${id} covers no messages in ${start}–${end} (its coverage is ${text})]`);
+  const history = new Map(msgs.map(m => [m.id, m]));
+  const parts: string[] = [];
+  for (const { raw, num } of picked) {
+    const r = retrieveByRef(store, indexToRef(num));
+    // A frozen store ref can name a different message after renumbering.
+    if (r.ok && r.entry.rawId === raw) {
+      parts.push(`[${r.entry.toolName || r.entry.kind} • stored]\n${r.text}`);
+    } else {
+      const m = history.get(raw);
+      if (m) parts.push(`[${m.role}${m.toolName && m.contentType !== 'text' ? ` • ${m.toolName}` : ''}]\n${m.text ?? ''}`);
+    }
+  }
+  if (!parts.length) return fail(`[decompress FAILED: originals for ${start}–${end} are neither in this request's view nor in the content store (pre-CCR fold) — whole-block decompress may still work from cache]`);
+  const header = `[Block ${id} content — ${start}–${end} — ${parts.length} item(s)]`;
+  const body = parts.join('\n\n');
+  const exported = exportBody(`${id}-${start}-${end}`, header, body, target, write);
+  if (exported && !exported.ok) return exported;
+  return {
+    ok: true, text: `[decompress ${id} ${start}–${end}: restored ${parts.length} item(s) — full content follows]`,
+    injection: { id: retrievedMessageId(`range_${id}_${start}-${end}`), role: 'user', contentType: 'text', text: exported?.text ?? `${header}\n${body}` },
+  };
 }
 
 // image-restore.ts: Anthropic carries image blocks both directly and inside tool results.
@@ -131,24 +209,28 @@ function restoreImage(ref: string, all: Image[], write: Write) {
   return ok(`[Restored ${paths.length} image(s) for ${ref}:\n${paths.map(p => `  ${p}`).join('\n')}\nOpen them with the read tool to view the pixels.]`);
 }
 
-function span(state: CompressionState, block: CompressionBlock) {
-  const ids: number[] = [];
+export function coverage(state: CompressionState, block: CompressionBlock) {
+  const ids: { raw: string; num: number }[] = [];
   for (const raw of block.effectiveMessageIds) {
     const ref = parseBoundary(state.messageRefs.byRaw[raw] ?? '');
-    if (ref?.kind === 'message') ids.push(ref.numericId);
+    if (ref?.kind === 'message') ids.push({ raw, num: ref.numericId });
   }
-  if (!ids.length) return '';
-  ids.sort((a, b) => a - b);
+  ids.sort((a, b) => a.num - b.num);
   const runs: string[] = [];
   let i = 0;
   while (i < ids.length && runs.length < 5) {
-    const first = ids[i++]!;
+    const first = ids[i++]!.num;
     let last = first;
-    while (ids[i] === last + 1) { last++; i++; }
+    while (ids[i]?.num === last + 1) { last++; i++; }
     runs.push(first === last ? indexToRef(first) : `${indexToRef(first)}–${indexToRef(last)}`);
   }
   const rest = i < ids.length ? ` …+${ids.length - i} more` : '';
-  return ` [${runs.join(', ')}${rest} · ${ids.length} msgs]`;
+  return { ids, text: runs.join(', ') + rest };
+}
+
+function span(state: CompressionState, block: CompressionBlock) {
+  const { ids, text } = coverage(state, block);
+  return text ? ` [${text} · ${ids.length} msgs]` : '';
 }
 
 // Lowercasing can expand a character (İ); translate match offsets back to the original.
@@ -186,6 +268,7 @@ function snippet(text: string, frequency: Map<string, number>) {
   return (left ? '... ' : '') + part + (right < text.length ? ' ...' : '');
 }
 
+// Lexical search shows coverage even with storage off; repeat hints require plan-aware ranking.
 export function search(archive: Archive, state: CompressionState, args: Record<string, unknown>, session: string) {
   const scope = session ? ` in session ${session}` : '';
   const query = args.query;

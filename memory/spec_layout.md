@@ -10,7 +10,7 @@ renamed.
 | `src/cli.ts` | The `mc` command: `--version`, and `serve` with its options, request log and stop | `serve` | [forwarding.md](arch/forwarding.md) |
 | `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
 | `src/claude-code.ts` | Reads Claude Code's headers: which requests are compressed, and the session key | `route`, `uncompressible` | [claude-code.md](arch/claude-code.md) |
-| `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine`, `isOwnTool` | [compression.md](arch/compression.md) |
+| `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine` | [compression.md](arch/compression.md) |
 | `src/engine/inject.ts` | The prompt, the tool list and the nudges added to a request | `inject`, `createNudge`, `isOwnTool` | [compression.md](arch/compression.md) |
 | `src/engine/budget.ts` | The context size given to the kernel: reported usage or an estimate | `createBudget` | [compression.md](arch/compression.md) |
 | `src/engine/marks.ts` | Keeps cache marks stable and within the limit of 4 | `createMarks` | [compression.md](arch/compression.md) |
@@ -23,7 +23,7 @@ renamed.
 | `src/store.ts` | The session folders; the only module that accesses files | `openStore`, `writer` | [compression.md](arch/compression.md) |
 | `src/filter.ts` | Removes imitated tags and `[ACP]` lines from streamed text | `createFilter` | [compression.md](arch/compression.md) |
 | `src/loop.ts` | Joins upstream rounds into one reply, streamed or not | `relayStream`, `relayMessage` | [compression.md](arch/compression.md) |
-| `src/settings.ts` | Built-in default limits | `settings` | [compression.md](arch/compression.md) |
+| `src/settings.ts` | Built-in default limits and feature switches | `settings` | [compression.md](arch/compression.md) |
 | `src/upstream.ts` | The upstream client, the only module with outbound connections | `createUpstream` | [forwarding.md](arch/forwarding.md) |
 
 ## `scripts/`
@@ -57,6 +57,7 @@ renamed.
 | `tests/receipts.test.ts` | Compress receipts, repeats and the breaker | — | [compression.md](arch/compression.md) |
 | `tests/tools.test.ts` | The other tools, markers and exports | — | [compression.md](arch/compression.md) |
 | `tests/filter.test.ts` | The text filter, split at every position | — | [compression.md](arch/compression.md) |
+| `tests/large-results.test.ts` | Large-result storage and `acp_retrieve` | — | [compression.md](arch/compression.md) |
 | `tests/sessions.test.ts` | Session folders: restart, damage, deletion, forks, `/compact`, overlap | — | [compression.md](arch/compression.md) |
 | `tests/temp.ts` | A temporary data folder per test | `tempRoot` | [spec_test.md](spec_test.md) |
 | `tests/replay.test.ts` | Compares our requests with billion-context's recorded ones | `pending`, `allowedDifferences` | [spec_test.md](spec_test.md) |

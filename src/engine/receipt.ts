@@ -1,7 +1,7 @@
 import {
   countMessageTokens, coveredMessageIds, defaultCountTokens, formatRanges, formatTagTime, refForRaw, viableRanges, VIABLE_RANGE_MIN_TOKENS,
   type ApplyCompressionResult, type CompressionCore, type CompressionState, type Config, type CoreMessage,
-  type NudgeDecision, type parseCompressArgs,
+  type NudgeDecision, type MessageContentStore, type parseCompressArgs,
 } from '#acp-kernel';
 
 // Model-facing fold receipt from billion-context 0.1.219 stream.ts (not the visible marker).
@@ -144,8 +144,8 @@ export function liveRanges(nudge: NudgeDecision, state: CompressionState) {
 }
 
 export function recovery(core: CompressionCore, config: Config, messages: CoreMessage[], applyView: CoreMessage[],
-  state: CompressionState, tokenCount: number, retry = false) {
-  const { nudge } = core.processTurn({ messages, state, config, tokenCount, renderTags: 'none', applyView });
+  state: CompressionState, tokenCount: number, retry = false, contentStore?: MessageContentStore) {
+  const { nudge } = core.processTurn({ messages, state, config, tokenCount, renderTags: 'none', applyView, contentStore });
   if (!nudge) return ' Current compression eligibility could not be determined. Call acp_status before retrying; do not repeat the rejected range blindly.';
   const ranges = liveRanges(nudge, state).filter(r => (r.chars ?? r.tokens * 4) >= config.compress.minCompressRange);
   if (ranges.length) return ` Current compressible ranges (use these refs exactly as listed): ${formatRanges(ranges, []).replace(/\s*\n\s*/g, ' ')} Do not repeat the rejected call unchanged; use only the eligible ranges listed here.${retry ? ' Re-issue the compress call using those eligible refs.' : ''}`;

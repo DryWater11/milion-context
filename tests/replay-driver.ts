@@ -126,7 +126,6 @@ async function send(url: URL, session: string, lane: Turn['lane'], history: Mess
 interface ProxyHandle { url: URL; close(): Promise<void> }
 export async function driver(
   start: (upstream: URL, features: Features) => Promise<ProxyHandle>,
-  missingContinuation: Record<string, { turn: number; step: number }> = {},
 ) {
   let seen: Body[] = [];
   let rounds: Block[][] = [];
@@ -148,8 +147,6 @@ export async function driver(
       seen = [];
       const history: Message[] = [{ role: 'user', content: [text(`Warehouse ${script.name}.`), text('Start inventory.')] },
         { role: 'system', content: [text('Local ledger available.')] }, ...script.history ?? []];
-      const exception = missingContinuation[script.name];
-      if (exception) assert(script.turns[exception.turn - 1], `stale round exception for ${script.name}`);
       for (const [i, turn] of script.turns.entries()) {
         if (!proxy || turn.restart || active !== script.features) {
           await proxy?.close();
@@ -164,11 +161,6 @@ export async function driver(
         usage = turn.usage ?? 18000;
         branch.push(await send(proxy.url, session, turn.lane, branch));
         const label = `${script.name} turn ${i + 1}`;
-        if (exception?.turn === i + 1) {
-          assert(rounds.length, `remove the step ${exception.step} round exception for ${label}`);
-          assert.equal(rounds.length, 1, `${label}: expected only the final continuation to be missing`);
-          break; // Later turns depend on the reply we never received.
-        }
         assert.equal(rounds.length, 0, `${label}: unused scripted rounds`);
       }
       return seen;

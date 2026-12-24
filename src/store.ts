@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, win32 } from 'node:path';
+import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { hydrate, type Snapshot, type Store } from './engine/session.ts';
 import type { Body } from './engine/host.ts';
 import type { Write } from './engine/restore.ts';
@@ -158,6 +158,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
     }
     return {
       current: saved?.session,
+      exportDir: resolve(folder, 'exports'),
       reuse(next, side) {
         try {
           if (!stillCurrent()) return false;
@@ -212,6 +213,24 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
           checkFolder();
           return writer(join(folder, 'exports'))(...args);
         } catch (error) { throw failure(folder, error); }
+      },
+      writeResult(ref, text) {
+        if (!/^m\d+$/.test(ref)) throw new Error('Invalid message reference');
+        const dir = this.exportDir;
+        const path = join(dir, `${ref}.txt`);
+        checkFolder();
+        try {
+          const parent = lstatSync(dir, { throwIfNoEntry: false });
+          if (parent && !parent.isDirectory()) return false;
+          if (!parent) mkdirSync(dir, { mode: 0o700 });
+          const file = lstatSync(path, { throwIfNoEntry: false });
+          if (file) return file.isFile() && readFileSync(path).equals(Buffer.from(text));
+          writeFileSync(path, text, { mode: 0o600, flag: 'wx' });
+          return true;
+        } catch (error) {
+          if (!(error as NodeJS.ErrnoException).syscall) throw error;
+          return false;
+        }
       },
       save(data) {
         try {

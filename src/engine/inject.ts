@@ -52,7 +52,7 @@ export function createNudge(breaker: ReturnType<typeof createReceipts>) {
     const text = wanted ? renderNudgeText(nudge, undefined, undefined, 'anthropic').text : '';
     const reduced = previous !== undefined && previous !== commits;
     previous = commits;
-    if (reduced || turn.messages.some(m => isOwnTool(m.toolName) || m.toolName?.startsWith('mcp__bili__'))) {
+    if (reduced || turn.messages.some(m => isOwnTool(m.toolName, config.ccr?.enabled) || m.toolName?.startsWith('mcp__bili__'))) {
       idle = suppressedUntil = 0;
     } else if (suppressedUntil && now >= suppressedUntil) {
       idle = suppressedUntil = 0;
@@ -88,11 +88,25 @@ const decompress = {
     },
   },
 };
+// Proxy schemas from billion-context compress-tool.ts differ from the kernel's standalone tools.
+const range = {
+  startId: { type: 'string', description: 'Optional mNNNNN message ref, inclusive lower bound of a sub-range of this block. With endId, restores only that span instead of the whole block (requires CCR: compress.ccr.enabled). Omit both to restore the whole block; empty values count as omitted.' },
+  endId: { type: 'string', description: 'Optional mNNNNN message ref, inclusive upper bound. Used together with startId; omit both to restore the whole block.' },
+};
+const retrieve = {
+  name: 'acp_retrieve',
+  description: 'Retrieve the full original text of a stored message by its id. Large tool results are replaced on the wire with a placeholder shaped like "📦 [acp-stored #m00423 · shell output · 4,213 tok] `npm run build`\n   → acp_retrieve("m00423") returns the full text". Call this with that ref to read the complete original back into context. Very large originals are exported to a file instead of inline text — the result then carries the exported file\'s path; read that file with your file-read tool. Leaving the placeholder costs nothing; retrieving costs one call — fetch only when the detail matters to the current step.',
+  input_schema: { type: 'object', required: ['ref'], properties: {
+    ref: { type: 'string', description: 'The stored message id to retrieve (an mNNNNN ref from an [acp-stored] placeholder).' },
+  } },
+};
 const tools = [COMPRESS_TOOL, decompress, SEARCH_CONTEXT_TOOL, ACP_STATUS_TOOL];
+const ranged = { ...decompress, input_schema: { ...decompress.input_schema, properties: { ...decompress.input_schema.properties, ...range } } };
+const withStorage = [COMPRESS_TOOL, ranged, SEARCH_CONTEXT_TOOL, ACP_STATUS_TOOL, retrieve];
 const names = new Set<string>(tools.map(tool => tool.name));
 
-export function isOwnTool(name: unknown): boolean {
-  return typeof name === 'string' && names.has(name);
+export function isOwnTool(name: unknown, storage = false): boolean {
+  return typeof name === 'string' && (names.has(name) || (storage && name === retrieve.name));
 }
 
 function withPrompt(system: AnthropicRequestBody['system']): AnthropicRequestBody['system'] {
@@ -100,11 +114,11 @@ function withPrompt(system: AnthropicRequestBody['system']): AnthropicRequestBod
   return typeof system === 'string' && system ? `${system}\n\n---\n\n${prompt}` : prompt;
 }
 
-export function inject(body: AnthropicRequestBody): AnthropicRequestBody {
+export function inject(body: AnthropicRequestBody, storage = false): AnthropicRequestBody {
   const nameOf = (tool: unknown) => (tool as { name?: unknown } | null)?.name;
-  const kept = (body.tools ?? []).filter(tool => !isOwnTool(nameOf(tool)));
+  const kept = (body.tools ?? []).filter(tool => !isOwnTool(nameOf(tool), storage));
   const note = kept.some(tool => nameOf(tool) === 'run_code' || nameOf(tool) === 'code_run') ? exempt : '';
-  const own = tools.map(tool => ({
+  const own = (storage ? withStorage : tools).map(tool => ({
     ...tool, description: tool.description + note + (tool.name === COMPRESS_TOOL.name ? attribution : ''),
   }));
   return { ...body, system: withPrompt(body.system), tools: [...kept, ...own] };

@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { tempRoot } from './temp.ts';
 import { test } from 'node:test';
 import { createProxy } from '../src/proxy.ts';
 import { createUpstream } from '../src/upstream.ts';
-import { cases } from './replay-cases.ts';
+import { cases, largeResult } from './replay-cases.ts';
 import { driver, fixtures, listen, normalize, type Body } from './replay-driver.ts';
 
-// P2 accepted-differences rows. Check the assumptions outside the TODOs:
+// P2 accepted-differences rows. Check the assumptions:
 // neither a disappearing reference tool nor a new local one is a free pass.
 const allowedDifferences = [
   { tool: 'acp_cache', row: 'Offers acp_cache, a report on prompt-cache hits | Not built' },
   { tool: 'acp_read_original_image', row: 'Offers acp_read_original_image even when jimp is missing and nothing can be shrunk | Offered only with image shrinking on' },
   { report: 'acp_status', row: 'Reference host, SQLite storage and prompt-cache routing | Local host only' },
   { failure: 'compress', row: 'Failed-only assistant prefill | Replay the call and full user-role receipt' },
+  { receipt: 'acp_retrieve', row: "Exports a large result to a shared retrieve/ folder | To the session's own exports/ folder; a different file of that name is never overwritten" },
 ];
 
 function localStatus(expected: Body[]) {
@@ -43,8 +45,24 @@ function failedContinuation(actual: Body[], expected: Body[]) {
   recorded.splice(-1, 1, ...pair);
 }
 
-function applyAllowances(name: string, actual: Body[], expected: Body[]) {
-  for (const { tool, report, failure, row } of allowedDifferences) {
+function localExport(actual: Body[], expected: Body[], root: string, index: number) {
+  const result = (bodies: Body[]) => ((bodies[2]!.messages as Body[])[5]!.content as Body[])[0]!;
+  const recorded = result(expected);
+  const shared = '<TEMP>/billion-context\\retrieve\\m00006.txt';
+  const session = `00000000-1234-4123-8123-${String(index * 2).padStart(12, '0')}`;
+  const local = join(root, 'sessions', 'unknown-project', session, 'exports', 'm00006.txt');
+  assert.equal((recorded.content as string).split(shared).length, 2);
+  assert.equal((result(actual).content as string).split(local).length, 2);
+  assert.equal(readFileSync(local, 'utf8'), largeResult);
+  recorded.content = (recorded.content as string).replace(shared, () => local);
+}
+
+function applyAllowances(name: string, actual: Body[], expected: Body[], root: string, index: number) {
+  for (const { tool, report, failure, receipt, row } of allowedDifferences) {
+    if (receipt) {
+      if (name === 'large') localExport(actual, expected, root, index);
+      continue;
+    }
     if (failure) {
       if (name === 'failure') failedContinuation(actual, expected);
       continue;
@@ -63,10 +81,6 @@ function applyAllowances(name: string, actual: Body[], expected: Body[]) {
     }
   }
 }
-
-const pending: Record<string, number> = {
-  large: 6,
-};
 
 const read = (name: string) => readFileSync(new URL(`${name}.json`, fixtures), 'utf8');
 const strings = JSON.parse(read('strings')) as Record<string, string>;
@@ -113,24 +127,19 @@ function compare(actual: Body[], expected: Body[]) {
 
 test('replay billion-context 0.1.219', async t => {
   const root = tempRoot(t);
-  const replay = await driver(async base => {
+  const replay = await driver(async (base, features) => {
     const upstream = createUpstream(base);
-    const proxy = createProxy(upstream, () => {}, undefined, root);
+    const proxy = createProxy(upstream, () => {}, undefined, root, features);
     const url = await listen(proxy);
     return { url, async close() {
       upstream.destroy();
       await new Promise<void>(resolve => proxy.close(() => resolve()));
     } };
-  }, {
-    // Only our proxy lacks these continuations. The recorder gets no exceptions.
-    large: { turn: 2, step: 6 },
   });
   t.after(() => replay.close());
   async function check(name: string, actual: Body[], expected: Body[]) {
     const differences = compare(actual, expected);
-    const step = pending[name];
-    if (step && !differences.length) assert.fail(`remove the todo for ${name}`);
-    await t.test(name, step ? { todo: `step ${step}` } : {}, () => {
+    await t.test(name, () => {
       if (differences.length) assert.fail(differences.join('\n'));
     });
   }
@@ -138,7 +147,7 @@ test('replay billion-context 0.1.219', async t => {
     const expected = fixture(script.name);
     const seen = await replay.play(script, i);
     const actual = JSON.parse(JSON.stringify(seen, (_, v: unknown) => typeof v === 'string' ? normalize(v) : v)) as Body[];
-    applyAllowances(script.name, actual, expected);
+    applyAllowances(script.name, actual, expected, root, i);
     if (script.name === 'compress') {
       await check('compress before marker feedback', actual.slice(0, 2), expected.slice(0, 2));
     }

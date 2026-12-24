@@ -20,8 +20,9 @@ export interface Completion {
   blocks?: number;
 }
 
-export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root?: string) {
-  const engine = createEngine();
+export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root?: string,
+  features: { largeResults?: boolean } = {}) {
+  const engine = createEngine(undefined, features.largeResults);
   const active = new Map<string, { store: ReturnType<typeof openStore>; users: number }>();
   const warned = new Set<string>();
   function warnOnce(message: string) {

@@ -1,10 +1,12 @@
 import {
   ACP_CACHE_TOOL, BLOCKED_REF, VIABLE_RANGE_MIN_TOKENS, buildStatusReport, countMessageTokens, coveredMessageIds,
-  defaultCountTokens, formatRanges, refForRaw, type CompressionCore, type CompressionState,
+  contentStoreStats, defaultCountTokens, formatRanges, refForRaw,
+  type CompressionCore, type CompressionState, type MessageContentStore,
   type Config, type CoreMessage, type NudgeDecision, type StatusReportOptions,
 } from '#acp-kernel';
 import { extractSystem, type AnthropicRequestBody } from '#acp-kernel/wire';
 import { liveRanges } from './receipt.ts';
+import { coverage, type RestoreStats } from './restore.ts';
 
 // Claude Code report and wording from billion-context 0.1.219 acp-status.ts,
 // context-analysis.ts and uncovered.ts. Observations belong to the session, not loop retries.
@@ -110,7 +112,7 @@ export function createAnalysis() {
   };
 }
 
-interface Context {
+interface Context extends Partial<RestoreStats> {
   core: CompressionCore;
   config: Config;
   state: CompressionState;
@@ -122,7 +124,7 @@ interface Context {
   measuredAt?: number;
   failures?: number;
   lastCause?: string;
-  restores?: number;
+  contentStore?: MessageContentStore;
 }
 
 const short = (n: number) => n < 1000 ? `${n}` : `~${n >= 10000 ? Math.round(n / 1000) : Math.round(n / 100) / 10}K`;
@@ -142,7 +144,7 @@ function carrier({ msg, tokens }: Entry) {
 
 function audit(ctx: Context, scoped: boolean, wantMass: boolean) {
   const { core, config, state, view, msgs, billed } = ctx;
-  const input = { messages: view, state, config, tokenCount: billed, renderTags: 'none' as const, applyView: msgs };
+  const input = { messages: view, state, config, tokenCount: billed, renderTags: 'none' as const, applyView: msgs, contentStore: ctx.contentStore };
   // Recompute after any same-round folds; never commit the reporting passes' nudge stamps.
   const { nudge } = core.processTurn(input);
   const raw = nudge?.compressibleRanges ?? [];
@@ -215,8 +217,38 @@ function billing({ billed, body, view, measuredAt }: Context) {
   return line;
 }
 
+function bytes(n: number) {
+  if (n < 1024) return `${n}B`;
+  return n < 1048576 ? `${(n / 1024).toFixed(1)}KiB` : `${(n / 1048576).toFixed(1)}MiB`;
+}
+
+function storage(parts: string[], ctx: Context) {
+  const { contentStore, state, restores = 0, preciseRestores = 0, rangeRestores = 0,
+    retrieveCalls: calls = 0, retrieveHits: hits = 0, retrieveDelivered: delivered = 0 } = ctx;
+  if (contentStore) {
+    const { entries, totalChars } = contentStoreStats(contentStore);
+    if (entries || calls) {
+      const saved = ctx.bytesSaved ?? 0;
+      const rate = calls ? ` (${Math.round(hits / calls * 100)}%)` : '';
+      parts.push(`STORE (CCR) — ${entries} item(s) · ${bytes(totalChars)} stored · ${bytes(saved)} saved on wire · retrieved ${hits}/${calls}${rate}${delivered ? ` · delivered ${delivered}` : ''}${rangeRestores ? ` · range-restored ${rangeRestores}` : ''}`);
+    }
+  }
+  if (restores) {
+    const precise = preciseRestores ? `, ${preciseRestores} had a cheaper precise path available (${Math.round(preciseRestores / restores * 100)}%)` : '';
+    parts.push(`RETRIEVAL QUALITY — whole-block restores: ${restores} total${precise}`);
+  }
+  if (!contentStore) return;
+  const spans: string[] = [];
+  for (const block of state.blocks) {
+    if (!block.active) continue;
+    const { text } = coverage(state, block);
+    if (text) spans.push(`${block.blockId}=${text}`);
+  }
+  if (spans.length) parts.push(`BLOCK SPANS — ${spans.slice(0, 12).join(' · ')}${spans.length > 12 ? ` (+${spans.length - 12} more)` : ''}`);
+}
+
 export function status(args: Record<string, unknown>, ctx: Context): { ok: boolean; text: string } {
-  const { state, view, config, msgs, billed, analysis, failures = 0, lastCause, restores } = ctx;
+  const { state, view, config, msgs, billed, analysis, failures = 0, lastCause } = ctx;
   const string = (v: unknown) => typeof v === 'string' ? v : undefined;
   const scope = string(args.scope) as StatusReportOptions['scope'];
   const parts = [buildStatusReport(state, view, defaultCountTokens, {
@@ -252,6 +284,6 @@ export function status(args: Record<string, unknown>, ctx: Context): { ok: boole
   }
   if (lastCause?.startsWith('stale-ref')) parts.push(`FOLD BASE GENERATION MISMATCH — last compress failure: ${lastCause}. The refs that failed do not exist in this session's current ref space; the Compressible-ranges list above was re-derived from the current view — compress only ranges it lists. If refs keep failing, start a fresh conversation.`);
   if (destroyed && failures < 3) parts.push(`FOLD SUBSTRATE INVALID — last compress failure was attributed to ${lastCause}. The Compressible-ranges list above was re-derived from the current view; if folding a listed range fails again, start a fresh conversation — the folded base no longer matches what the client resends.`);
-  if (restores && restores > 0) parts.push(`RETRIEVAL QUALITY — whole-block restores: ${restores} total`);
+  storage(parts, ctx);
   return result();
 }
