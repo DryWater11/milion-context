@@ -23,7 +23,8 @@ one command connects a project, the same command disconnects it, and each sessio
 1. **Same compression.** For the same recorded conversation and settings, the requests sent upstream match
    billion-context 0.1.219, except for differences listed and accepted by the user. Checked by: a replay test.
 2. **Clean undo.** `mc on` followed by `mc off` leaves the settings file byte-identical, and only keys the tool owns
-   are ever written. Checked by: a test over settings files with foreign keys, comments and none at all.
+   are ever written. A file changed in between loses only our entries. Checked by: a test over settings files with foreign keys,
+   a later edit and no file at all; a file with comments, which Claude Code rejects too, is refused.
 3. **Auto mode is untouched.** Auxiliary requests are forwarded unchanged, and the server-side safety review passes
    through on main requests. Checked by: a test on recorded requests, and a live session where `/status` shows
    **Auto mode server** as `Enabled`. Matters most from 2027-02-16, when Claude Code's own fallback ends.

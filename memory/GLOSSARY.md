@@ -44,6 +44,18 @@ _Avoid_: CCR, spill
 
 ## Requests and settings
 
+**Project**:
+A git repository, all its worktrees included, or a plain folder outside git. It can have its own config file.
+_Avoid_: workspace, repo
+
+**Connected**:
+Said of a **project** whose **harness** settings send its traffic to the **proxy**.
+_Avoid_: enabled, installed, active
+
+**Start hook**:
+The **harness** hook that starts the **proxy** when a **session** begins and the proxy is down.
+_Avoid_: bootstrap, launcher
+
 **Auxiliary request**:
 A request the **harness** makes for itself, such as a session title or a safety check, that belongs to no turn.
 _Avoid_: side request, background call
