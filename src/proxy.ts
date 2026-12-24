@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { route, uncompressible } from './claude-code.ts';
-import { write as writeExport } from './export.ts';
+import { openStore } from './store.ts';
 import { createEngine, type Body, type Turn } from './engine/host.ts';
 import { relayMessage, relayStream } from './loop.ts';
 import { forwardedHeaders, maxHeaderSize, requestTarget, type Upstream } from './upstream.ts';
@@ -20,8 +20,9 @@ export interface Completion {
   blocks?: number;
 }
 
-export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}) {
-  const engine = createEngine(writeExport);
+export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root?: string) {
+  const engine = createEngine();
+  const active = new Map<string, { store: ReturnType<typeof openStore>; users: number }>();
   const warned = new Set<string>();
   function warnOnce(message: string) {
     if (!warned.has(message)) warn(message);
@@ -41,6 +42,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     let reply: IncomingMessage | undefined;
     let failed = false;
     let completed = false;
+    let release: (() => void) | undefined;
     let stopped = false;
     let engaged: { rounds: number; blocks: number } | undefined;
 
@@ -82,6 +84,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     function complete() {
       if (completed) return;
       completed = true;
+      release?.();
       if (req.readableEnded) req.socket.off('close', disconnect);
       if (!res.writableFinished) cancel();
       onComplete({
@@ -161,7 +164,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       });
     }
 
-    async function converse(key: string) {
+    async function converse(key: string, session: string, agent?: string) {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
       const raw = Buffer.concat(chunks);
@@ -175,7 +178,19 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
           open(raw);
           return;
         }
-        turn = engine.begin(key, body);
+        if (completed) return;
+        // Share the state and its commit cursor, never the upstream exchange.
+        // Keep the two unvalidated header values distinct until openStore checks them.
+        const id = JSON.stringify([session, agent]);
+        const lane = requestClass === 'side_reply' || requestClass === 'compaction' ? requestClass : undefined;
+        const live = active.get(id);
+        const entry = live?.store.reuse(body, !!lane) ? live : { store: openStore(session, agent, body, warn, root), users: 0 };
+        turn = engine.begin(key, body, entry.store, lane);
+        active.set(id, entry);
+        entry.users++;
+        release = () => {
+          if (--entry.users === 0 && active.get(id) === entry) active.delete(id);
+        };
       } catch (error) {
         return stop(error);
       }
@@ -208,7 +223,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     const decision = route(req.method!, requestTarget(req).split('?')[0]!, req.headers);
     if ('key' in decision) {
       if (req.headers.expect) res.writeContinue();
-      converse(decision.key).catch(stop);
+      converse(decision.key, decision.session, decision.agent).catch(stop);
       return;
     }
     if (decision.warning) warnOnce(`Forwarded unchanged: ${decision.warning}`);

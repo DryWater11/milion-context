@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createEngine, type Body } from '../src/engine/host.ts';
 import { createMarks, finish } from '../src/engine/marks.ts';
 
 const ephemeral = { type: 'ephemeral' };
@@ -64,6 +65,36 @@ test('current values override but do not replace first-seen controls; folded pin
   assert.deepEqual(mark(tools, live('a'), controls()).cacheControls, hour);
   mark(tools, live('b'), controls());
   assert.deepEqual(mark(tools, live('a', 'b'), controls()).cacheControls, controls());
+});
+
+test('a re-added pin prefers the previous mark, falls back to the next, and retains its original value', () => {
+  const engine = createEngine();
+  const hour = { ...ephemeral, ttl: '1h' };
+  const pin = { ...ephemeral, label: 'original' };
+  const message = (cache_control?: object) => ({ role: 'user' as const, content: [{ type: 'text' as const, text: 'pin', cache_control }] });
+  const tail = (cache_control: object) => ({ role: 'system' as const, content: [{ ...marked, cache_control }] });
+  function emitted(body: Body) {
+    return engine.begin('s', body).body.messages.flatMap(m => typeof m.content === 'string' ? [] :
+      m.content.flatMap(b => 'cache_control' in b && b.cache_control ? [b.cache_control] : []));
+  }
+  emitted({ messages: [message(pin)] });
+  const long = { ...pin, ttl: '1h' };
+  assert.deepEqual(emitted({ messages: [message(), tail(hour)] }), [long, hour]);
+  assert.deepEqual(emitted({ tools: [{ ...marked, cache_control: hour }], messages: [message(), tail(ephemeral)] }), [long, ephemeral]);
+  const short = { ...ephemeral, ttl: '5m' };
+  const raw = { role: 'user' as const, content: [{ type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png', data: 'AA==' }, cache_control: short }] };
+  assert.deepEqual(emitted({ system: [{ ...marked, cache_control: hour }], messages: [raw, message()] }), [short, { ...pin, ttl: '5m' }]);
+  assert.deepEqual(emitted({ messages: [message(), tail(ephemeral)] }), [pin, ephemeral]);
+  assert.deepEqual(pin, { type: 'ephemeral', label: 'original' });
+});
+
+test('automatic message marks follow a client system TTL', () => {
+  const hour = { ...ephemeral, ttl: '1h' };
+  const { body } = createEngine().begin('auto', { system: [{ ...marked, cache_control: hour }], messages: [user] });
+  const content = body.messages[0]!.content;
+  assert.ok(Array.isArray(content));
+  assert.ok(content[0]?.type === 'text');
+  assert.deepEqual(content[0].cache_control, hour);
 });
 
 const user = { role: 'user' as const, content: 'question' };

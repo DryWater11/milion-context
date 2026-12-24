@@ -38,8 +38,15 @@ export function createAnalysis() {
   let init: ReturnType<typeof initial> | undefined;
   let start = 0, end = 0, injects = 0, commits = 0, compressed = 0, t2 = 0, interval = 0;
   let mass = 0, growth = 0, cadence = 0, other = 0;
-  const usage: Sample[] = [], folds: Sample[] = [], offers: Sample[] = [], harvest: Sample[] = [];
+  let usage: Sample[] = [], folds: Sample[] = [], offers: Sample[] = [], harvest: Sample[] = [];
+  function save() {
+    return { init, start, end, injects, commits, compressed, t2, interval, mass, growth, cadence, other, usage, folds, offers, harvest };
+  }
   return {
+    save,
+    restore(data: ReturnType<typeof save>) {
+      ({ init, start, end, injects, commits, compressed, t2, interval, mass, growth, cadence, other, usage, folds, offers, harvest } = data);
+    },
     observe(turn: { messages: CoreMessage[]; tokenCount: number; nudge?: NudgeDecision | null }, injected: boolean) {
       end = Date.now();
       if (!usage.length) start = end;

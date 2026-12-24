@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { tempRoot } from './temp.ts';
 import { createProxy, type Completion } from '../src/proxy.ts';
 import { createUpstream } from '../src/upstream.ts';
 import type { Body } from '../src/engine/host.ts';
@@ -122,8 +123,9 @@ async function session(address: string, kind: 'read' | 'agent' | 'auto' | 'compr
 
 test('live Claude Code through mc serve', async t => {
   const proxy = process.env.MC_LIVE_UPSTREAM_PROXY;
+  const home = tempRoot(t);
   const mc = spawn(process.execPath, ['src/cli.ts', 'serve', '--port', '0',
-    ...(proxy ? ['--upstream-proxy', proxy] : [])], { env });
+    ...(proxy ? ['--upstream-proxy', proxy] : [])], { env: { ...env, HOME: home, USERPROFILE: home } });
   const closed = once(mc, 'close');
   const diagnostics: string[] = [];
   const log: string[] = [];
@@ -189,7 +191,7 @@ test('live compress in auto mode', async t => {
     if (args[2]) sent.push(args[2].toString());
     return upstream.request(...args);
   } };
-  const mc = createProxy(recorded, info => log.push(info), message => diagnostics.push(message));
+  const mc = createProxy(recorded, info => log.push(info), message => diagnostics.push(message), tempRoot(t));
   // Sits between Claude Code and the proxy to see the replies as Claude Code gets them.
   const tap = http.createServer((req, res) => {
     const { port } = mc.address() as AddressInfo;

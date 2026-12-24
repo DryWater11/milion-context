@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { text } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
 import { createProxy, type Completion } from '../src/proxy.ts';
+import { tempRoot } from './temp.ts';
 import { createUpstream } from '../src/upstream.ts';
 
 type Json = Record<string, unknown>;
@@ -77,7 +78,7 @@ async function setup(t: TestContext, replies: Reply[]) {
   t.after(upstream.destroy);
   const logs: Completion[] = [];
   const warnings: string[] = [];
-  const url = await listen(createProxy(upstream, info => logs.push(info), message => warnings.push(message)));
+  const url = await listen(createProxy(upstream, info => logs.push(info), message => warnings.push(message), tempRoot(t)));
   async function send(body: unknown = request, headers: http.OutgoingHttpHeaders = {}) {
     const req = http.request(new URL('/v1/messages', url), { agent: false, method: 'POST', headers: {
       'x-claude-code-request-class': 'main', 'x-claude-code-session-id': 's1', 'accept-encoding': 'gzip', ...headers,

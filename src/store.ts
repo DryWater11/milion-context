@@ -1,0 +1,291 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, win32 } from 'node:path';
+import { hydrate, type Snapshot, type Store } from './engine/session.ts';
+import type { Body } from './engine/host.ts';
+import type { Write } from './engine/restore.ts';
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const safe = (id: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(id) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(id);
+
+function projectOf(body: Body) {
+  const prompts = [body.system, ...body.messages.filter(m => m.role === 'system').map(m => m.content)];
+  for (const prompt of prompts) {
+    for (const part of Array.isArray(prompt) ? prompt : [prompt]) {
+      const text = typeof part === 'string' ? part : part?.type === 'text' ? part.text : '';
+      const cwd = /\b(?:working directory|cwd):[ \t]*([^\r\n<]+)/i.exec(text)?.[1]?.trim();
+      if (!cwd) continue;
+      const label = win32.basename(cwd).replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'root';
+      return { project: `${label}-${hash(cwd).slice(0, 16)}`, cwd };
+    }
+  }
+  return { project: 'unknown-project', cwd: '' };
+}
+
+function directory(path: string) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && !stat.isDirectory()) throw new Error(`Not a directory: ${path}`);
+  return stat;
+}
+
+function directories(path: string) {
+  return directory(path) ? readdirSync(path, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => join(path, e.name)) : [];
+}
+
+const temporary = /^\.(?:initial|state|meta)-[\da-f-]{36}\.tmp$/;
+
+function atomic(path: string, body: string | Buffer, kind = 'meta', beforeRename?: () => void) {
+  const tmp = join(dirname(path), `.${kind}-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmp, body, { mode: 0o600, flag: 'wx', flush: true });
+    for (let attempt = 0; ; attempt++) {
+      beforeRename?.();
+      try { renameSync(tmp, path); return; } catch (error) {
+        if (attempt >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 << attempt);
+      }
+    }
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+interface Meta {
+  sessionId: string; agentId?: string; project: string; cwd: string; created: string; lastUsed: string; model: string;
+  chain: Snapshot['chain'];
+}
+
+function read(folder: string, file: string) {
+  const path = join(folder, file);
+  if (!lstatSync(path).isFile()) throw new Error(`Not a regular file: ${path}`);
+  return readFileSync(path);
+}
+
+// A child agent can arrive first. An interrupted first save can also leave
+// metadata but no committed state. Never treat a missing state alone as new.
+function inspect(folder: string) {
+  const names = readdirSync(folder);
+  const pending = names.filter(name => temporary.test(name));
+  const initial = pending.some(name => name.startsWith('.initial-'));
+  const empty = names.every(name => name === 'agents' || pending.includes(name) || (initial && name === 'meta.json'));
+  return { empty, pending };
+}
+
+function metadata(folder: string): Meta {
+  const m = JSON.parse(read(folder, 'meta.json').toString()) as Meta;
+  if (!m || (m.agentId ?? m.sessionId) !== basename(folder) || !Number.isSafeInteger(m.chain?.depth) || m.chain.depth < 0 ||
+      !Array.isArray(m.chain.items) || m.chain.items.length !== Math.min(128, m.chain.depth) ||
+      m.chain.items.some(item => typeof item !== 'string') ||
+      [m.sessionId, m.project, m.cwd, m.created, m.lastUsed, m.model, m.chain.prefix, m.chain.tail].some(v => typeof v !== 'string')) {
+    throw new Error('Invalid meta.json');
+  }
+  return m;
+}
+
+function load(folder: string) {
+  const raw = read(folder, 'state.json');
+  let parsed: Snapshot & { version: number; digest: string };
+  try { parsed = JSON.parse(raw.toString()) as typeof parsed; }
+  catch (error) { throw new Error(`Unreadable state.json: ${String(error)}`, { cause: error }); }
+  if (!parsed || typeof parsed !== 'object') throw new Error('Invalid state.json');
+  const { version, digest, ...data } = parsed;
+  if (version !== 1) throw new Error(`Unknown state.json version: ${version}`);
+  // Detect damage even inside opaque kernel records, before any of them reach processTurn.
+  if (hash(JSON.stringify(data)) !== digest) throw new Error('Invalid state.json (checksum mismatch)');
+  return { session: hydrate(data), digest, raw };
+}
+
+function failure(folder: string, error: unknown) {
+  return new Error(`${String(error)} in ${folder}. Retry, or delete the session folder.`);
+}
+
+export function openStore(sessionId: string, agentId: string | undefined, body: Body, warn: (message: string) => void,
+  root = join(homedir(), '.local', 'share', 'milion-context')): Store & { reuse(body: Body, side: boolean): boolean } {
+  if (!safe(sessionId) || (agentId !== undefined && !safe(agentId))) throw new Error('Invalid session or agent ID');
+  const base = join(root, 'sessions');
+  const { project, cwd } = projectOf(body);
+  let folder = join(base, project, sessionId);
+  try {
+    const projects = directories(base);
+    directory(join(base, project));
+    function locate(id: string) {
+      for (const p of projects) {
+        const path = join(p, id);
+        if (directory(path)) return path;
+      }
+    }
+    const parent = locate(sessionId);
+    if (parent) folder = parent;
+    if (agentId) {
+      directory(join(folder, 'agents'));
+      folder = join(folder, 'agents', agentId);
+    }
+    let identity = directory(folder);
+    const { empty, pending } = identity ? inspect(folder) : { empty: true, pending: [] };
+    const existing = !empty;
+    const meta = existing ? metadata(folder) : undefined;
+    if (meta && (meta.sessionId !== sessionId || meta.agentId !== agentId)) throw new Error('Session identity mismatch');
+    const saved = existing ? load(folder) : undefined;
+    const statePath = join(folder, 'state.json');
+    let digest = saved?.digest, committed = saved?.raw;
+    // Size and last-write time can both survive an in-place edit. Compare the
+    // actual bytes, including the envelope, before joining and before rename.
+    function checkState() {
+      const stat = lstatSync(statePath, { throwIfNoEntry: false });
+      if (!committed && !stat) return;
+      if (committed && stat?.isFile() && stat.size === committed.length && readFileSync(statePath).equals(committed)) return;
+      throw new Error('state.json changed or went missing during this request');
+    }
+    const created = meta?.created ?? new Date().toISOString();
+    let lastMeta = meta;
+    let model = String(body.model ?? ''), workingDirectory = meta?.cwd || cwd;
+    // A failed save or deletion retires this entire group of overlapping
+    // requests. Late replies must never publish its in-memory changes.
+    let retired = false;
+    function stillCurrent() {
+      if (retired) return false;
+      const found = directory(folder);
+      retired = !identity || !found || found.ino !== identity.ino || found.birthtimeMs !== identity.birthtimeMs;
+      return !retired;
+    }
+    function checkFolder() {
+      if (!stillCurrent()) throw new Error('Session folder removed, replaced or invalidated');
+    }
+    function other(path: string) {
+      try { return load(path).session; } catch (error) { warn(failure(path, error).message); }
+    }
+    return {
+      current: saved?.session,
+      reuse(next, side) {
+        try {
+          if (!stillCurrent()) return false;
+          checkState();
+          if (!side) {
+            model = String(next.model ?? '');
+            workingDirectory ||= projectOf(next).cwd;
+          }
+          return true;
+        } catch (error) {
+          retired = true;
+          throw failure(folder, error);
+        }
+      },
+      *parents() {
+        const paths = agentId ? (parent ? [parent] : []) : projects.flatMap(directories);
+        const candidates: { path: string; meta: Meta }[] = [];
+        for (const path of paths) {
+          try {
+            const info = inspect(path);
+            if (info.empty) continue;
+            const m = metadata(path);
+            // A kill between the two renames leaves the staged state beside
+            // the old committed one. Its chain, not the newer meta, wins.
+            if (info.pending.length) m.chain = load(path).session.chain;
+            if (m.chain.depth >= 8) candidates.push({ path, meta: m });
+          } catch (error) { warn(failure(path, error).message); }
+        }
+        for (const { path, meta } of candidates.sort((a, b) => b.meta.lastUsed.localeCompare(a.meta.lastUsed))) {
+          yield { chain: meta.chain, load: () => other(path) };
+        }
+      },
+      find(id) {
+        const [session, agent, extra] = id.split('/');
+        if (!session || !safe(session) || (agent !== undefined && !safe(agent)) || extra !== undefined) return;
+        try {
+          let path = locate(session);
+          if (!path) return;
+          if (agent) {
+            const agents = join(path, 'agents');
+            path = join(agents, agent);
+            if (!directory(agents) || !directory(path)) return;
+          }
+          if (inspect(path).empty) return;
+          const info = metadata(path);
+          if (info.sessionId !== session || info.agentId !== agent) return;
+          return other(path);
+        } catch (error) { warn(`Cannot read session ${id}: ${String(error)}`); }
+      },
+      write(...args) {
+        try {
+          checkFolder();
+          return writer(join(folder, 'exports'))(...args);
+        } catch (error) { throw failure(folder, error); }
+      },
+      save(data) {
+        try {
+          if (retired) throw new Error('Session invalidated by an earlier failure');
+          const payload = JSON.stringify(data);
+          const next = hash(payload);
+          if (!identity) {
+            mkdirSync(folder, { mode: 0o700, recursive: true });
+            identity = directory(folder);
+          } else checkFolder();
+          if (next === digest) return checkState();
+          // Reuse the serialized snapshot rather than stringifying the archive twice.
+          const raw = Buffer.from(`{"version":1,"digest":"${next}",${payload.slice(1)}`);
+          const metaPath = join(folder, 'meta.json');
+          if (digest && !(lstatSync(statePath).mode & 0o222)) throw new Error('Read-only state.json');
+          const info: Meta = { sessionId, agentId, project: parent ? basename(dirname(parent)) : project,
+            cwd: workingDirectory, created, lastUsed: new Date().toISOString(), model,
+            chain: data.chain };
+          // Stage state first; its rename is the commit point.
+          let published = false;
+          try {
+            atomic(statePath, raw, digest ? 'state' : 'initial', () => {
+              if (!published) {
+                atomic(metaPath, JSON.stringify(info, null, 2));
+                published = true;
+                for (const name of pending.splice(0)) rmSync(join(folder, name), { force: true });
+              }
+              checkState();
+            });
+          } catch (error) {
+            if (published) {
+              if (lastMeta) atomic(metaPath, JSON.stringify(lastMeta, null, 2));
+              else rmSync(metaPath);
+            }
+            throw error;
+          }
+          digest = next;
+          committed = raw;
+          lastMeta = info;
+        } catch (error) {
+          retired = true;
+          throw failure(folder, error);
+        }
+      },
+    };
+  } catch (error) { throw failure(folder, error); }
+}
+
+// Image suffixes follow billion-context image-restore.ts so Read recognizes the bytes.
+function extension(mediaType?: string) {
+  if (mediaType === undefined) return 'txt';
+  const sub = mediaType.split('/')[1]?.toLowerCase();
+  if (sub === 'jpeg') return 'jpg';
+  return sub && ['png', 'jpg', 'gif', 'webp', 'svg'].includes(sub) ? sub : 'img';
+}
+
+export const writer = (dir: string): Write => (id, body, target, mediaType) => {
+  // Model paths bypass harness permissions. Keep only a label, never a destination.
+  // win32.basename understands both separators and drive-relative names on every OS.
+  const label = target && (win32.basename(target).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 80).replace(/\.+$/, '') || 'export');
+  const ref = id.replace(/[^A-Za-z0-9_-]/g, '-');
+  directory(dir);
+  const suffix = label ? `-${label}` : `.${extension(mediaType)}`;
+  const path = join(dir, `${ref}-${randomUUID()}${suffix}`);
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(path, body, { mode: 0o600, flag: 'wx', encoding: mediaType === undefined ? 'utf8' : 'base64' });
+  } catch (error) {
+    const reason = `[decompress FAILED: could not write export to ${path}: ${String(error)}]`;
+    if (mediaType !== undefined) return { error: reason };
+    const end = body.length > 4000 && /[\uD800-\uDBFF]/.test(body[3999]!) ? 3999 : 4000;
+    const preview = body.slice(0, end);
+    const scope = preview.length < body.length ? `partial content follows (${preview.length} of ${body.length} chars)` : 'full content follows';
+    return { error: `${reason}\nThe export did NOT complete — ${scope}.\n${preview}` };
+  }
+  return { path };
+};

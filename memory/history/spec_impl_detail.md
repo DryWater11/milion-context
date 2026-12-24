@@ -7,6 +7,23 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P2 step 5 · Session folders
+
+- **Summary:** Compression state is saved in one folder per session and survives a restart, a resume, a fork and a killed proxy.
+- **Changes:** new `src/store.ts` (replaces `src/export.ts`), `src/engine/session.ts`, `src/engine/adoption.ts`, `tests/sessions.test.ts`, `tests/temp.ts`;
+  save and restore in `src/engine/budget.ts`, `inject.ts`, `marks.ts`, `receipt.ts`, `status.ts`; `src/engine/host.ts`, `src/claude-code.ts`,
+  `src/proxy.ts`; a lint rule for file access in `eslint.config.js`; three `todo` removed from `tests/replay.test.ts`. Built by pi.
+- **Decisions:** a project folder is the directory's name plus a hash of its path, so equal names do not collide. State is written before a compress is
+  reported to the user. Requests of one session share live state instead of waiting for each other. `/compact` starts a new generation of that
+  state; a request from before it can still read and reply, but no longer changes or saves anything. Five accepted differences, in the plan's
+  table: cache mark lifetimes, two about finding a fork's parent, blocks after `/compact`, late usage reports.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 156/156 and 1 `todo`; kernel tests 1706/1706; live compress test passes; a real session with a
+  compress and `/compact` works. Saving a 3 MB state takes about 18 ms; a simulated session of 1500 tool calls adds about 0.1 s per request.
+- **Issues and follow-ups:** `/compact` is recognized by the opening sentence of Claude Code's summary, or by most earlier messages being gone; if a
+  later version changes the sentence, a short session may keep old blocks. Two proxies on the same session are not coordinated. A fork whose
+  history is not longer than its parent's inherits nothing. Nothing deletes old folders yet (M2). After a rewind to under a quarter of the old
+  size, context size is estimated until the conversation has grown again.
+
 ## 2026-12-24 · P2 step 4 · Other tools and visible markers
 
 - **Summary:** The model can restore, search and inspect its compressed history, and the user sees each call as an `[ACP]` line.

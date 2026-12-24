@@ -21,10 +21,11 @@ function rejected({ kind, invalidItems: n, invalidReasons }: Parsed['diagnostics
 // billion-context stream.ts: the five-spec repeat history and the consecutive-failure
 // breaker have different reset rules. A no-op touches neither; no-net-shrink touches only history.
 export function createReceipts() {
-  const keys: string[] = [];
+  let keys: string[] = [];
   let lastCause = '';
   let failures = 0, expires = 0, rescued = false;
   let commits = 0;
+  function save() { return { keys, lastCause, failures, expires, rescued, commits }; }
   function repeat(key: string) {
     keys.push(key);
     const count = keys.filter(k => k === key).length;
@@ -38,6 +39,8 @@ export function createReceipts() {
     return ++failures;
   }
   return {
+    save,
+    restore(data: ReturnType<typeof save>) { ({ keys, lastCause, failures, expires, rescued, commits } = data); },
     breaker: () => Date.now() <= expires ? { failures, lastCause } : {},
     armed: () => failures >= 3 && Date.now() <= expires,
     rescued: () => rescued,

@@ -97,6 +97,9 @@ function projectThinking(msgs: Messages, tokens: number, overhead: number, reser
 
 // Claude Code path of billion-context 0.1.219 effectiveTokenCount (server.ts) and cache-ledger.ts.
 export function createBudget() {
+  // Send order is local to a live group; the membership probe follows the history across reloads.
+  let cycle = 0;
+  let needle: string | undefined, needleUpper = 0;
   let measured = 0;
   let lastUsage = 0;
   let usageUpper = 0;
@@ -109,13 +112,22 @@ export function createBudget() {
   let factor = 1;
   let sample: { images: number; text: number } | undefined;
   let learned: { cost: number; at: number } | undefined;
+  function save() {
+    return { measured, lastUsage, usageUpper, stale, credited, outbound, overhead, model, ratios, factor, sample, learned,
+      ...(needle && { needle, needleUpper }) };
+  }
   function imageRate() {
     if (learned && Date.now() - learned.at <= 86_400_000) return learned.cost;
   }
 
   return {
+    save,
+    restore(data: ReturnType<typeof save>) {
+      ({ measured, lastUsage, usageUpper, stale, credited, outbound, overhead, model, factor, sample, learned, needle, needleUpper = 0 } = data);
+      ratios.push(...data.ratios);
+    },
     /** A new send makes the usage anchor stale without erasing it (session.ts usageAnchorCycleStale). */
-    sent(body: AnthropicRequestBody) {
+    sent(body: AnthropicRequestBody, loop = false) {
       const { upper, images, msgs } = measure(body, imageRate());
       const system = Array.isArray(body.system) ? body.system.map(b => b.text).join('\n') : body.system;
       if (body.model !== model) {
@@ -127,35 +139,61 @@ export function createBudget() {
       const tools = defaultCountTokens(JSON.stringify(body.tools ?? []));
       overhead = defaultCountTokens(extractSystem(body.system) ?? '') + tools;
       const wireOverhead = defaultCountTokens(system ?? '') + tools;
-      outbound = upper + wireOverhead;
-      stale = lastUsage > 0 && outbound > 0;
-      credited = false;
-      sample = { images, text: textTokens(msgs, wireOverhead) };
+      const send = { cycle: ++cycle, outbound: upper + wireOverhead, sample: { images, text: textTokens(msgs, wireOverhead) } };
+      // Only the initial relay stamps an estimate. A loop round with no
+      // usage must not demote the previous reading (loop/core.ts).
+      if (!loop) {
+        outbound = send.outbound;
+        stale = lastUsage > 0 && outbound > 0;
+        credited = false;
+        sample = send.sample;
+      }
+      return send;
     },
-    usage(tokens: number) {
-      if (!(tokens > 0)) return;
+    // billion-context request-membership.ts: side_reply itself is not a
+    // passthrough. When tool IDs exist, look for the latest remembered ID.
+    resetMembership() {
+      needle = undefined;
+      needleUpper = 0;
+    },
+    member(ids: string[]) {
+      if (!ids.length) return true;
+      const member = !needle || ids.includes(needle);
+      if (member || outbound >= (measured || needleUpper) / 4) {
+        needle = ids.at(-1);
+        needleUpper = outbound;
+      }
+      return member;
+    },
+    usage(tokens: number, send = { cycle, outbound, sample }) {
+      if (!(tokens > 0) || send.cycle !== cycle) return false;
+      ({ outbound, sample } = send);
       measured = lastUsage = tokens;
       usageUpper = outbound;
       stale = credited = false;
-      if (!sample) return;
+      if (!sample) return true;
       const { images, text } = sample;
       sample = undefined;
       if (images) {
         const per = (tokens - text) / images;
         if (per >= 1 && per <= 100_000) learned = { cost: learned ? (learned.cost + per) / 2 : per, at: Date.now() };
-        return;
+        return true;
       }
       const ratio = tokens / text;
-      if (text < 2000 || ratio < 0.2 || ratio > 5) return;
+      if (text < 2000 || ratio < 0.2 || ratio > 5) return true;
       ratios.push(ratio);
       if (ratios.length > 3) ratios.shift();
       if (ratios.length >= 2 && Math.max(...ratios) <= 2 * Math.min(...ratios)) {
         factor = Math.min(4, Math.max(0.25, ratios.reduce((a, b) => a + b) / ratios.length));
       }
+      return true;
     },
     /** Until the fold reaches the wire, the last report still includes the removed text. */
     credit(tokens: number) {
-      if (measured > 0 && tokens > 0) {
+      if (!(tokens > 0)) return;
+      cycle++;
+      sample = undefined;
+      if (measured > 0) {
         measured = Math.max(0, measured - tokens);
         credited = true;
       }

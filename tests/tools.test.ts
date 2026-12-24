@@ -5,7 +5,8 @@ import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createEngine, type Body, type Turn } from '../src/engine/host.ts';
-import { write } from '../src/export.ts';
+import { writer } from '../src/store.ts';
+import { tempRoot } from './temp.ts';
 import { image } from './replay-cases.ts';
 
 function history(size = 6000): Body {
@@ -55,13 +56,13 @@ test('status identifies our host and historical search advertises no bili comman
   assert.doesNotMatch(search.text, /bili export/);
 });
 
-const exportsDir = join(tmpdir(), 'milion-context');
 const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}';
 
 test('toFile supplies only a bounded basename; each export is new and never overwrites the target', t => {
   const dir = mkdtempSync(join(tmpdir(), 'mc-export-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const turn = createEngine(write).begin('s', history());
+  const exportsDir = join(dir, 'exports');
+  const turn = createEngine(writer(exportsDir)).begin('s', history());
   fold(turn);
   const save = (toFile: string) => call(turn, 'decompress', { blockId: 'b1', toFile });
   const file = join(dir, 'record.txt');
@@ -93,6 +94,8 @@ test('toFile supplies only a bounded basename; each export is new and never over
 });
 
 test('automatic exports use readable text and image extensions in our directory', t => {
+  const exportsDir = tempRoot(t);
+  const write = writer(exportsDir);
   for (const [media, ext] of [
     [undefined, 'txt'], ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/jpg', 'jpg'],
     ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/svg', 'svg'], ['image/unknown', 'img'],
@@ -109,6 +112,7 @@ test('automatic exports use readable text and image extensions in our directory'
 });
 
 test('the 51st automatic export does not reap the first', t => {
+  const write = writer(tempRoot(t));
   const paths: string[] = [];
   t.after(() => { for (const path of paths) rmSync(path, { force: true }); });
   for (let i = 0; i < 51; i++) {

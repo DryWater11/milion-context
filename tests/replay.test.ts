@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { tempRoot } from './temp.ts';
 import { test } from 'node:test';
 import { createProxy } from '../src/proxy.ts';
 import { createUpstream } from '../src/upstream.ts';
@@ -64,7 +65,6 @@ function applyAllowances(name: string, actual: Body[], expected: Body[]) {
 }
 
 const pending: Record<string, number> = {
-  subagent: 5, resume: 5, fork: 5,
   large: 6,
 };
 
@@ -112,9 +112,10 @@ function compare(actual: Body[], expected: Body[]) {
 }
 
 test('replay billion-context 0.1.219', async t => {
+  const root = tempRoot(t);
   const replay = await driver(async base => {
     const upstream = createUpstream(base);
-    const proxy = createProxy(upstream, () => {});
+    const proxy = createProxy(upstream, () => {}, undefined, root);
     const url = await listen(proxy);
     return { url, async close() {
       upstream.destroy();

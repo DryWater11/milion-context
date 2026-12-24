@@ -3,6 +3,12 @@ import type { OwnCall } from './host.ts';
 
 const icons = new Map([['compress', '📦'], ['decompress', '📤'], ['search_context', '🔍'], ['acp_status', '📊']]);
 
+// A late reply may be appended to the new history. Reserve exact, fixed
+// receipts at the boundary so stripping never needs a write by an old turn.
+export const compacted = 'Compression FAILED: history was compacted meanwhile.';
+export const lateMarkers = new Map([...icons].map(([name, icon]) => [name, name === 'compress'
+  ? `\n❌ [ACP] ${compacted}\n` : `\n${icon} [ACP] ${name} ran on the pre-compact history.\n`]));
+
 // billion-context 0.1.219 loop/core.ts: dedupe by the entire receipt, not its visible first line.
 export function markers(results: readonly { call: OwnCall; ok: boolean; text: string }[], seen: Set<string>): string[] {
   const lines: string[] = [];

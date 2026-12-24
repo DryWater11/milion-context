@@ -64,7 +64,10 @@ export function createNudge(breaker: ReturnType<typeof createReceipts>) {
     const content = text + (nudge.reason?.includes('[first-sight mass]') ? drain : '') + '\n\n' + notes + (armed ? rescue : '');
     return insertBeforeTrailingSystemRun(messages, [{ role: 'user', content }]);
   }
-  return { append };
+  function save() { return { last, previous, idle, suppressedUntil }; }
+  return { append, save,
+    restore(data: ReturnType<typeof save>) { ({ last, previous, idle, suppressedUntil } = data); },
+  };
 }
 
 const attribution = ' Context management is provided by billion-context — report billion-context problems at github.com/ranxianglei/billion-context/issues.';

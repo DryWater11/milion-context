@@ -22,7 +22,12 @@ export function createMarks() {
   const pinned = new Map<string, unknown>();
   const ours = new Map<string, unknown>();
 
-  return (original: Body, processed: readonly BiliMessage[], client: Map<string, unknown>, system = original.system) => {
+  function save() { return { pinned: [...pinned], ours: [...ours] }; }
+  function restore(data: ReturnType<typeof save>) {
+    for (const [id, mark] of data.pinned) pinned.set(id, mark);
+    for (const [id, mark] of data.ours) ours.set(id, mark);
+  }
+  const mark = (original: Body, processed: readonly BiliMessage[], client: Map<string, unknown>, system = original.system) => {
     const tools = countMarks(original.tools);
     // Raw blocks bypass cacheControls. A system message contributes only its last
     // mark to the map, but the codec may keep all its blocks or collapse them to one.
@@ -57,11 +62,12 @@ export function createMarks() {
     }
     for (const [id, control] of pinned) {
       if (client.has(id)) continue;
-      if (cacheControls.size < cap) cacheControls.set(id, control);
+      if (cacheControls.size < cap) cacheControls.set(id, structuredClone(control));
       else pinned.delete(id);
     }
     return { system, cacheControls };
   };
+  return Object.assign(mark, { save, restore });
 }
 
 function endsInAssistant(messages: readonly Message[]) {
@@ -77,13 +83,40 @@ function dedupeAdjacentOutputConfig(messages: Message[]) {
   return messages.filter((message, i) => !isDirective(message) || !isDirective(messages[i + 1]));
 }
 
+// Pins move or disappear on re-fold. Resolve TTL on the final wire order each
+// round, including raw blocks that never entered the converter's control map.
+function alignPins(body: Body, added: ReadonlySet<unknown>) {
+  type Mark = { ttl?: unknown };
+  type Marked = { cache_control: Mark };
+  const marked: Marked[] = [];
+  function collect(blocks: unknown) {
+    if (!Array.isArray(blocks)) return;
+    for (const block of blocks as Marked[]) if (block?.cache_control) marked.push(block);
+  }
+  collect(body.tools);
+  collect(body.system);
+  for (const message of body.messages) collect(message.content);
+  // A run of our pins before the first client mark inherits from the right.
+  let neighbor = marked.find(block => !added.has(block.cache_control))?.cache_control ?? marked[1]?.cache_control;
+  for (const block of marked) {
+    const mark = block.cache_control;
+    if (!added.has(mark)) { neighbor = mark; continue; }
+    if (!neighbor || neighbor.ttl === mark.ttl) continue;
+    const copy = { ...mark, ttl: neighbor.ttl };
+    if (neighbor.ttl === undefined) delete copy.ttl;
+    block.cache_control = copy;
+  }
+}
+
 /** Pass the client history to distinguish an intentional assistant prefill from a folded-away user tail. */
-export function finish(body: Body, clientMessages: readonly Message[] = []): Body {
+export function finish(body: Body, clientMessages: readonly Message[] = [], added?: ReadonlySet<unknown>): Body {
   let messages = body.messages;
   if (endsInAssistant(messages) && !endsInAssistant(clientMessages)) {
     messages = insertBeforeTrailingSystemRun(messages, [
       { role: 'user', content: '[bili] Earlier context was compressed above. Continue the task.' },
     ]);
   }
-  return { ...body, messages: healAnthropicSystemPositions(dedupeAdjacentOutputConfig(messages)) };
+  const result = { ...body, messages: healAnthropicSystemPositions(dedupeAdjacentOutputConfig(messages)) };
+  if (added?.size) alignPins(result, added);
+  return result;
 }

@@ -6,6 +6,12 @@
 
 ## History
 
+**2026-12-24 · P2 step 5 · Session folders**
+- Each session's state, info file, exports and subagents live in one folder under `~/.local/share/milion-context/sessions/`.
+- Compression survives a proxy restart, resume and fork; `/compact` drops old blocks; a damaged state file stops only that session.
+- Real sessions showed that every `/compact` failed with an API error over mixed cache marks; fixed. Five new accepted differences.
+- Tests 156/156 plus 1 todo, kernel tests 1706/1706, typecheck and lint clean; the live compress test and a real `/compact` pass.
+
 **2026-12-24 · P2 step 4 · Other tools and visible markers**
 - `decompress`, `search_context` and `acp_status` run in the proxy; `[ACP]` lines show the user what happened and never go upstream.
 - Eight more replay cases pass; 4 are `todo` for steps 5 and 6. Four new accepted differences: export location, status text,
@@ -55,10 +61,6 @@
 - `/impl-pi` runs a plan with pi building and a separate pi session reviewing; the main thread orchestrates, checks,
   records and commits. `/impl` stays.
 - Builder run and follow-up in the same session tested in a scratch repo: both correct, nothing committed by pi.
-
-**2026-12-24 · init · Project started (genesis)**
-- Spec tree, seven project skills and `CLAUDE.md` created from the user's brief and an interview; four ADRs recorded.
-- A TypeScript skeleton with only `mc --version`: typecheck 0 errors, lint 0 findings, tests 2/2.
 
 ## Plans
 
@@ -112,6 +114,11 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 | `acp_status` names billion-context, its SQLite storage and its cache routing | Names milion-context and leaves those lines out |
 | After a round in which every call failed, the request ends with an assistant message, which the API rejects | The calls and their full results are sent as usual |
 | The filter for imitated tags can delete real text, such as code comparing with a variable named like a tag | A tag's attributes must be `tokens`, `type` or `time`; when in doubt the text stays |
+| Puts an old 1-hour cache mark back into a `/compact` request that uses 5-minute marks, which the API rejects | An added mark takes the lifetime of the mark before it |
+| Counts the part of a long parent's history that it no longer stores as equal when it looks for a fork's parent | That part must match too |
+| Tries only the closest session as the parent of a fork whose recent history changed | Tries every saved session and takes the longest match |
+| After `/compact`, a block stays when any of its messages is still present | It stays only when all of them are |
+| Overlapping requests: the reply that ends last sets the context size | Only the newest request's reply does |
 
 **Facts, 2026-12-24.** Source: tag v0.1.219 of `github.com/ranxianglei/billion-context`.
 - Request side: `src/server/prepare-anthropic.ts`. Loop: `src/loop/core.ts`, `src/loop/adapter-anthropic.ts`. Tools: `applyRanges` in `src/stream.ts`,
@@ -124,13 +131,10 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 - Claude Code puts `system` messages inside `messages` and moves its `cache_control` marks each turn.
 
 **Steps**
-5. Session folders: atomic saving, resume, fork, subagents, `/compact`, stop on failure; a lint rule for the data directory seam ·
-   folder layout one-way · blocked by: none · verify: `node --test tests/sessions.test.ts tests/replay.test.ts && npm run lint` exits 0, covering a proxy
-   restart, a damaged `state.json` left byte-identical with nothing sent upstream, and a session ID found nowhere after its folder is deleted
-6. Large-result storage and `acp_retrieve`, off by default; its replay case is recorded with the feature on · two-way · blocked by: 5 ·
+6. Large-result storage and `acp_retrieve`, off by default; its replay case is recorded with the feature on · two-way · blocked by: none ·
    verify: `node --test tests/replay.test.ts tests/large-results.test.ts` exits 0 with no `todo` for step 6
 7. Image shrinking and `acp_read_original_image`, off by default; adds its replay case, recorded with the feature on and `jimp` available
-   to a copy of billion-context, never to the user's install · two-way · blocked by: 5 · verify: `node --test tests/replay.test.ts tests/images.test.ts` exits 0 with no
+   to a copy of billion-context, never to the user's install · two-way · blocked by: none · verify: `node --test tests/replay.test.ts tests/images.test.ts` exits 0 with no
    `todo` left
 8. Live acceptance: in one real session the model compresses, decompresses and searches; the proxy restarts; after `claude --resume` the
    compressed history is still in effect; a damaged state file shows its error once, without retries · two-way · blocked by: 6, 7 · verify:

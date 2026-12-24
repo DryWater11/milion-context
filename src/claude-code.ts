@@ -2,7 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 
 const conversations = new Set(['main', 'subagent', 'workflow', 'compaction', 'side_reply']);
 
-export type Route = { key: string } | { warning?: string };
+export type Route = { key: string; session: string; agent?: string } | { warning?: string };
 
 /** Decides from the headers alone whether a request belongs to a conversation, and to which one. */
 export function route(method: string, path: string, headers: IncomingHttpHeaders): Route {
@@ -17,7 +17,7 @@ export function route(method: string, path: string, headers: IncomingHttpHeaders
   const encoding = headers['content-encoding'];
   if (encoding && encoding !== 'identity') return { warning: `request body is ${encoding}-encoded, so nothing is compressed` };
   const agent = headers['x-claude-code-agent-id'];
-  return { key: typeof agent === 'string' && agent ? `${session}/${agent}` : session };
+  return typeof agent === 'string' ? { key: `${session}/${agent}`, session, agent } : { key: session, session };
 }
 
 /** Why this history cannot be rewritten, if it cannot (as in billion-context). */

@@ -42,16 +42,21 @@ export function argumentsOf(json: string): Record<string, unknown> {
 }
 
 /** Raw history supplies this request's image index and the cache-miss fallback. */
-export function restore(archive: Archive, state: CompressionState, args: Record<string, unknown>, write: Write, msgs: CoreMessage[]): Result {
+export function restore(archive: Archive, state: CompressionState, args: Record<string, unknown>, write: Write | undefined, msgs: CoreMessage[]): Result {
   if (args.imageRef != null && typeof args.imageRef !== 'string') {
     return fail('[decompress FAILED: imageRef must be a string (an mNNNNN ref or "list") — omit it to restore a text block]');
   }
   const ref = trim(args.imageRef);
-  if (ref) return restoreImage(ref, images(state, msgs), write);
+  // Detached histories may still be read inline, never exported into the new generation.
+  const unavailable = '[decompress FAILED: cannot export files because history was compacted meanwhile.]';
+  if (ref) {
+    const result = restoreImage(ref, images(state, msgs), write ?? (() => ({ error: unavailable })));
+    return !write && result.text.length > 10000 ? fail(unavailable) : result;
+  }
   if (typeof args.blockId !== 'string' || !args.blockId) return fail('[decompress FAILED: blockId is required]');
   const id = args.blockId.trim();
   const block = blockById(state, id);
-  if (!block) return fail(`[Block ${id} not found]`);
+  if (!block) return fail(!write && id.length > 10000 ? unavailable : `[Block ${id} not found]`);
   const start = trim(args.startId), end = trim(args.endId);
   if (start && end) return fail('[decompress FAILED: range restore (startId/endId) requires CCR — enable compress.ccr.enabled]');
   if (start || end) return fail('[decompress FAILED: startId and endId must be given together — pass both mNNNNN refs, or omit both to restore the whole block]');
@@ -64,6 +69,7 @@ export function restore(archive: Archive, state: CompressionState, args: Record<
   const header = `[Block ${id} content — ${view.count} item(s)${full ? ', full' : ''}]`;
   const target = trim(args.toFile);
   if (target || body.length > 10000) {
+    if (!write) return fail(unavailable);
     const out = write(id, body, target || undefined);
     if ('error' in out) return fail(out.error);
     return ok(`${header}\nContent (${body.length} chars) written to: ${out.path}\nUse the read tool to access it.`);

@@ -70,6 +70,35 @@ test('only reports at least 16 times smaller than a 500k+ outbound bound are cli
   assert.deepEqual(budget.count(body), { tokenCount: 499_999, tokenCountSource: 'estimate' });
 });
 
+test('late usage cannot consume the newer calibration sample or undo credit', () => {
+  const budget = createBudget();
+  const first = budget.sent(request(30_000));
+  const second = budget.sent(request(12_000));
+  const latest = structuredClone(budget.save());
+  budget.usage(4000, first);
+  assert.deepEqual(budget.save(), latest);
+  budget.usage(3000, second);
+  assert.equal(budget.save().usageUpper, latest.outbound);
+  assert.deepEqual(budget.save().ratios, [3000 / latest.sample!.text]);
+  const pending = budget.sent(request(20_000));
+  budget.credit(500);
+  budget.usage(9000, pending);
+  assert.equal(budget.baseline(), 2500);
+  assert.equal(budget.save().credited, true);
+});
+
+test('loop sends pair their own upper and sample without demoting the anchor on missing usage', () => {
+  const budget = createBudget();
+  budget.usage(3000, budget.sent(request(12_000)));
+  const missing = budget.sent(request(20_000), true);
+  budget.usage(0, missing);
+  assert.equal(budget.status(), 3000);
+  const next = budget.sent(request(16_000), true);
+  budget.usage(4000, next);
+  assert.equal(budget.save().usageUpper, next.outbound);
+  assert.equal(budget.save().ratios.at(-1), 4000 / next.sample.text);
+});
+
 test('fold savings reduce measured usage down to zero, but not the next report', () => {
   const budget = createBudget();
   const body = request(100);

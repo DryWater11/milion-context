@@ -1,16 +1,17 @@
 import {
-  activeBlocks, highestUsedIndex, createCore, createInitialState, defaultConfig, defaultCountTokens,
+  activeBlocks, highestUsedIndex, createCore, defaultConfig, defaultCountTokens,
   hideConsumedCompressCalls, parseCompressArgs, type CoreMessage,
 } from '#acp-kernel';
 import { anthropicToCore, coreToAnthropic, type AnthropicRequestBody, type AnthropicWireMessage, type BiliMessage } from '#acp-kernel/wire';
-import { createAnalysis, status } from './status.ts';
-import { capture, createArchive, restore, search, argumentsOf, type Write } from './restore.ts';
-import { markers, strip } from './markers.ts';
+import { status } from './status.ts';
+import { capture, restore, search, argumentsOf, type Write } from './restore.ts';
+import { compacted, lateMarkers, markers, strip } from './markers.ts';
 import { settings } from '../settings.ts';
-import { createReceipts, noOp, receipt, recovery } from './receipt.ts';
-import { createBudget } from './budget.ts';
-import { inject, createNudge } from './inject.ts';
-import { createMarks, finish } from './marks.ts';
+import { noOp, receipt, recovery } from './receipt.ts';
+import { inject } from './inject.ts';
+import { finish } from './marks.ts';
+import { adopt, compact, history } from './adoption.ts';
+import { newSession, snapshot, type Store } from './session.ts';
 export { isOwnTool } from './inject.ts';
 
 export type Body = AnthropicRequestBody;
@@ -98,12 +99,6 @@ function reasoningToDrop(msgs: ReturnType<typeof anthropicToCore>['msgs']) {
   return drop;
 }
 
-function newSession() {
-  const receipts = createReceipts();
-  return { archive: createArchive(), analysis: createAnalysis(), emitted: new Set<string>(), measuredAt: 0,
-    state: createInitialState(), budget: createBudget(), mark: createMarks(), receipts, nudge: createNudge(receipts), held: false };
-}
-
 type Outcome = { call: OwnCall; ok: boolean; text: string };
 
 // billion-context loop/core.ts: only the first line classifies a mutating failure.
@@ -134,13 +129,24 @@ export function createEngine(write: Write = () => { throw new Error('No export w
   const sessions = new Map<string, ReturnType<typeof newSession>>();
 
   /** One harness request: its first upstream body, then one more for each round of our own tool calls. */
-  function begin(key: string, original: Body) {
-    let session = sessions.get(key);
-    if (!session) sessions.set(key, session = newSession());
-    const current = session;
+  function begin(key: string, original: Body, store?: Store, lane?: 'side_reply' | 'compaction') {
+    const saved = store ? store.current : sessions.get(key);
+    const affinity = store && (!saved || !lane) ? history(original.messages) : undefined;
+    const match = store && !saved ? affinity?.match(store.parents()) : undefined;
     const seen = new Set<string>(), failures = new Set<string>();
-    const inbound = { ...original, messages: withResultContent(strip(original.messages, current.emitted)) };
+    const emitted = saved?.emitted ?? match?.parent.emitted ?? new Set<string>();
+    const inbound = { ...original, messages: withResultContent(strip(original.messages, emitted)) };
     const { msgs, cacheControls } = anthropicToCore(inbound);
+    const previous = saved ?? (match ? adopt(msgs, match.parent, match.weak) : newSession());
+    const current = compact(previous, msgs, lane === undefined);
+    if (current !== previous) for (const line of lateMarkers.values()) current.emitted.add(line);
+    if (store) store.current = current;
+    else sessions.set(key, current);
+    if (affinity && !lane) current.chain = affinity.chain;
+    const stale = () => current !== (store ? store.current : sessions.get(key));
+    const save = () => {
+      if (store && !stale()) store.save(snapshot(current));
+    };
     const wire = extensions();
     wire.remember(inbound.messages, msgs);
     const drop = reasoningToDrop(msgs);
@@ -174,11 +180,15 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     let view = turn.messages.length ? turn.messages : msgs;
     const common = inject(original);
     const marks = current.mark(original, turn.messages, cacheControls, common.system);
+    const added = new Set<unknown>();
+    for (const [id, mark] of marks.cacheControls) if (!cacheControls.has(id)) added.add(mark);
     const messages = wire.render(turn.messages, marks.cacheControls);
     const outbound = nudge.append(messages, turn, config, current.held);
-    const body = finish({ ...common, system: marks.system, messages: outbound }, original.messages);
-    budget.sent(body);
+    const body = finish({ ...common, system: marks.system, messages: outbound }, original.messages, added);
+    let send = budget.sent(body);
+    const member = budget.member([...new Set(msgs.flatMap(m => m.toolCallId ? [m.toolCallId] : []))]);
     current.analysis.observe(turn, outbound !== messages);
+    save();
 
     function execute(call: OwnCall) {
       if (call.name === 'compress') return compress(call);
@@ -189,14 +199,20 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       });
       if (call.name === 'search_context') {
         const id = typeof args.conversation_id === 'string' ? args.conversation_id.trim() : '';
-        const target = !id || id.toLowerCase() === 'current' ? current : sessions.get(id);
-        if (!target) return { ok: false, text: `[search_context FAILED: unknown session "${id}"]` };
-        return search(target.archive, target.state, args, target === current ? '' : id);
+        const target = !id || id === key || id.toLowerCase() === 'current' ? current : store ? store.find(id) : sessions.get(id);
+        const result = target ? search(target.archive, target.state, args, target === current ? '' : id)
+          : { ok: false, text: `[search_context FAILED: unknown session "${id}"]` };
+        // Search bounds individual snippets, but not the requested hit count or echoed query.
+        if (stale() && result.text.length > 10000) {
+          return { ok: false, text: '[search_context FAILED: result too large and history was compacted meanwhile.]' };
+        }
+        return result;
       }
-      return restore(current.archive, current.state, args, write, msgs);
+      return restore(current.archive, current.state, args, stale() ? undefined : store?.write ?? write, msgs);
     }
 
     function compress(call: OwnCall) {
+      if (stale()) return { ok: false, text: compacted };
       const parsed = parseCompressArgs(call.json, { callId: call.id });
       const { ranges } = parsed;
       const visible = view;
@@ -244,16 +260,18 @@ export function createEngine(write: Write = () => { throw new Error('No export w
         if (status >= 400 && status < 500 && outbound !== messages) {
           restoreStamps();
           current.held = true;
+          save();
         }
       },
       /** Runs our calls from one reply. */
       run: (calls: OwnCall[]) => calls.map(call => ({ call, ...execute(call) })),
       feedback(results: Outcome[]) {
-        const lines = markers(results, seen);
+        const lines = stale() ? [...new Set(results.map(r => lateMarkers.get(r.call.name)!))] : markers(results, seen);
         for (const line of lines) current.emitted.add(line);
         const sigs = results.every(failed) ? results.map(signature) : [];
         const stuck = sigs.length > 0 && sigs.every(sig => failures.has(sig));
         for (const sig of sigs) failures.add(sig);
+        save(); // The loop may publish a successful fold as soon as feedback returns.
         return { lines, stuck };
       },
       /** The next body: the re-folded history, then every round so far with its results. */
@@ -280,14 +298,16 @@ export function createEngine(write: Write = () => { throw new Error('No export w
         if (results.some(r => r.call.name === 'compress' && !failed(r))) {
           view = fold(false).messages;
           budget.materialized();
+          save();
         }
         const rebuilt = wire.render([...view, ...records], marks.cacheControls);
-        return finish({ ...body, messages: rebuilt }, original.messages);
+        const next = finish({ ...body, messages: rebuilt }, original.messages, added);
+        send = budget.sent(next, true);
+        return next;
       },
       usage(tokens: number) {
         current.held = false; // A successful reply need not report usage.
-        if (tokens > 0) current.measuredAt = Date.now();
-        budget.usage(tokens);
+        if (member && budget.usage(tokens, send)) current.measuredAt = Date.now();
       },
       blocks: () => activeBlocks(current.state).length,
     };

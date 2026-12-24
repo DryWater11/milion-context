@@ -12,8 +12,9 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 | `mc serve`, `tests/serve.test.ts` | 7 | `npm test` | Real CLI process, local servers |
 | Compression, `tests/compress.test.ts` | 21 | `npm test` | Scripted fake model |
 | Other tools and text filter, `tests/tools.test.ts`, `filter` | 9, 13 | `npm test` | The engine directly |
-| Request parts, `tests/requests.test.ts`, `budget`, `marks`, `receipts` | 10, 7, 7, 7 | `npm test` | The engine's modules |
-| Replay against billion-context, `tests/replay.test.ts` | 15 + 4 `todo` | `npm test` | Compares with recorded requests; each `todo` names its plan step |
+| Request parts, `tests/requests.test.ts`, `budget`, `marks`, `receipts` | 10, 9, 9, 7 | `npm test` | The engine's modules |
+| Session folders, `tests/sessions.test.ts` | 34 | `npm test` | Through the proxy, in a temporary folder |
+| Replay against billion-context, `tests/replay.test.ts` | 18 + 1 `todo` | `npm test` | Compares with recorded requests; each `todo` names its plan step |
 | The kernel's own tests, `vendor/acp-kernel/tests/` | 1706 | `npm run test:kernel` | About 5 s; not part of `npm test` |
 
 The skills carry their own tests, which `npm test` does not run: `.claude/skills/bookkeep/test_audit.py` and
@@ -40,5 +41,5 @@ needs a row in plan P2's table and a named entry in the test.
 
 ## Coverage gaps
 
-1. 4 replay comparisons are still `todo` (plan P2 steps 5 and 6), and there is no case with image shrinking on (step 7).
+1. 1 replay comparison is still `todo` (plan P2 step 6), and there is no case with image shrinking on (step 7).
 2. Settings code does not exist yet (M2).
