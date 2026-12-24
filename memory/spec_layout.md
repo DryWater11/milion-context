@@ -15,6 +15,11 @@ renamed.
 | `src/engine/budget.ts` | The context size given to the kernel: reported usage or an estimate | `createBudget` | [compression.md](arch/compression.md) |
 | `src/engine/marks.ts` | Keeps cache marks stable and within the limit of 4 | `createMarks` | [compression.md](arch/compression.md) |
 | `src/engine/receipt.ts` | What the model reads after a `compress`; repeat history and breaker | `createReceipts` | [compression.md](arch/compression.md) |
+| `src/engine/restore.ts` | `decompress`, search and image recovery from stored originals | `createArchive`, `capture` | [compression.md](arch/compression.md) |
+| `src/engine/status.ts` | The `acp_status` report | `status`, `createAnalysis` | [compression.md](arch/compression.md) |
+| `src/engine/markers.ts` | Writes the visible `[ACP]` lines and removes them from later requests | `markers`, `strip` | [compression.md](arch/compression.md) |
+| `src/export.ts` | Writes restored content to a new file | `write` | [compression.md](arch/compression.md) |
+| `src/filter.ts` | Removes imitated tags and `[ACP]` lines from streamed text | `createFilter` | [compression.md](arch/compression.md) |
 | `src/loop.ts` | Joins upstream rounds into one reply, streamed or not | `relayStream`, `relayMessage` | [compression.md](arch/compression.md) |
 | `src/settings.ts` | Built-in default limits | `settings` | [compression.md](arch/compression.md) |
 | `src/upstream.ts` | The upstream client, the only module with outbound connections | `createUpstream` | [forwarding.md](arch/forwarding.md) |
@@ -48,6 +53,8 @@ renamed.
 | `tests/budget.test.ts` | Context size: usage, estimates, credit | — | [compression.md](arch/compression.md) |
 | `tests/marks.test.ts` | Cache marks over several turns | — | [compression.md](arch/compression.md) |
 | `tests/receipts.test.ts` | Compress receipts, repeats and the breaker | — | [compression.md](arch/compression.md) |
+| `tests/tools.test.ts` | The other tools, markers and exports | — | [compression.md](arch/compression.md) |
+| `tests/filter.test.ts` | The text filter, split at every position | — | [compression.md](arch/compression.md) |
 | `tests/replay.test.ts` | Compares our requests with billion-context's recorded ones | `pending`, `allowedDifferences` | [spec_test.md](spec_test.md) |
 | `tests/replay-cases.ts` | The invented conversations | `cases` | [spec_test.md](spec_test.md) |
 | `tests/replay-driver.ts` | Plays them as a harness against a proxy and a fake model; shared by the test and the recorder | `driver`, `normalize` | [spec_test.md](spec_test.md) |

@@ -7,6 +7,27 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-24 · P2 step 4 · Other tools and visible markers
+
+- **Summary:** The model can restore, search and inspect its compressed history, and the user sees each call as an `[ACP]` line.
+- **Changes:** `src/engine/host.ts`, `src/engine/budget.ts`, `src/engine/receipt.ts`, `src/engine/marks.ts`, `src/loop.ts`, `src/proxy.ts`; new
+  `src/engine/restore.ts`, `src/engine/status.ts`, `src/engine/markers.ts`, `src/export.ts`, `src/filter.ts`, `tests/tools.test.ts`,
+  `tests/filter.test.ts`; more cases in `tests/compress.test.ts`; eight `todo` removed from `tests/replay.test.ts` and two named allowances added;
+  `tests/live.ts` checks that Claude Code sends our marker back and that none goes upstream. Built by pi, except the live test.
+- **Decisions:** ours, each a new accepted difference: exports go to a new file in our own folder, because the model's path bypasses Claude
+  Code's permission checks; the status report leaves out lines that are false here; a round whose calls all failed replays as calls and
+  results; the text filter accepts only our own attribute names and keeps text when unsure (user's decision). Markers are recognized by their
+  exact text, not by position.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 115/115 and 4 `todo`; kernel tests 1706/1706; live compress test passes; a failed
+  `decompress` in real Sonnet and Opus sessions continues normally.
+- **Issues and follow-ups:** the replay test could not show the failed-call error, because its fake model accepts any request. Reviews found
+  empty text blocks sent upstream, exported images without an extension, and a text filter whose result depended on how the text was split;
+  fixed. The filter took two reviews beyond the limit of three, both approved by the user. Two independent random checks (8.5 million split
+  comparisons; 10 million inputs) find no lost text. Left open, cosmetic: a tool-typed tag nested in an unclosed tag leaks its text at the end of a
+  reply; a closing tag padded with 30 spaces can leave a reference visible. Matching is quadratic in message references within one delta (1000: 15 ms). Rejected: a pre-existing link at the export folder, and pruning the stored
+  markers. For step 5: exports move into the session's folder; until then nothing deletes them. Search and status know only sessions in memory.
+  Restorable images are found in the current request only, without billion-context's saved index.
+
 ## 2026-12-24 · P2 step 3 · Matching requests
 
 - **Summary:** Requests carry billion-context's prompt, tools, message references, nudges, cache marks and reasoning handling.

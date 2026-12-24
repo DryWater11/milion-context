@@ -1,3 +1,4 @@
+import { createFilter } from './filter.ts';
 import type { IncomingMessage } from 'node:http';
 import { isOwnTool, type Block, type Body, type OwnCall, type Turn } from './engine/host.ts';
 
@@ -5,7 +6,7 @@ export const maxRounds = 10;
 
 type Json = Record<string, unknown>;
 interface Event { type: string; index?: number; content_block?: Block; delta?: Json; message?: Json; usage?: Json; [key: string]: unknown }
-interface Round { blocks: Block[]; calls: OwnCall[]; harnessCalls: boolean; usage: Json; terminal: Event | null; stop: string }
+interface Round { blocks: Block[]; calls: OwnCall[]; harness: Event[][]; usage: Json; terminal: Event | null; stop: string }
 
 export interface Exchange {
   turn: Turn;
@@ -40,7 +41,11 @@ function parseInput(json: string): unknown {
   try {
     const input: unknown = json ? JSON.parse(json) : {};
     if (input && typeof input === 'object' && !Array.isArray(input)) return input;
-  } catch { /* The tool's own parser reports it; the replayed call only has to be valid. */ }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    // billion-context loop/core.ts: replay malformed arguments as a valid object.
+    return { _bili: 'model produced non-JSON tool-call arguments; replaced with this valid placeholder so the continuation request stays parseable — see the tool result' };
+  }
   return {};
 }
 
@@ -64,8 +69,19 @@ export async function relayStream({ turn, send, write }: Exchange, first: Incomi
     turn.usage(contextTokens(result.usage));
     // A reply cut off by a limit may hold half a call: it ends here, for the harness to resume.
     const outcomes = result.stop === 'tool_use' ? turn.run(result.calls) : [];
-    if (!outcomes.length || result.harnessCalls || round === maxRounds) {
-      const stop = outcomes.length && !result.harnessCalls ? 'max_tokens' : result.stop;
+    const { lines, stuck } = turn.feedback(outcomes);
+    for (const text of lines) {
+      const index = nextIndex++;
+      await write(frame({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } }) +
+        frame({ type: 'content_block_delta', index, delta: { type: 'text_delta', text } }) + frame({ type: 'content_block_stop', index }));
+    }
+    // Claude Code sees the markers before the harness calls, even when the model called Bash first.
+    for (const events of result.harness) {
+      const index = nextIndex++;
+      for (const event of events) await write(frame({ ...event, index }));
+    }
+    if (!outcomes.length || result.harness.length || stuck || round === maxRounds) {
+      const stop = outcomes.length && !result.harness.length ? 'max_tokens' : result.stop;
       const { terminal } = result;
       await write(frame({ ...terminal!, delta: { ...terminal!.delta, stop_reason: stop }, usage: result.usage }));
       await write(frame({ type: 'message_stop' }));
@@ -79,8 +95,8 @@ export async function relayStream({ turn, send, write }: Exchange, first: Incomi
   }
 
   async function readRound(source: IncomingMessage, round: number): Promise<Round | null> {
-    const result: Round = { blocks: [], calls: [], harnessCalls: false, usage: {}, terminal: null, stop: 'end_turn' };
-    const open = new Map<number, { block: Block; json: string; index: number | null }>();
+    const result: Round = { blocks: [], calls: [], harness: [], usage: {}, terminal: null, stop: 'end_turn' };
+    const open = new Map<number, { block: Block; json: string; index: number | null; events?: Event[]; filter?: ReturnType<typeof createFilter> }>();
     let ended = false;
     let failed = false;
     // Read to the real end: leaving earlier would destroy a reply that is still open.
@@ -100,24 +116,41 @@ export async function relayStream({ turn, send, write }: Exchange, first: Incomi
         case 'content_block_start': {
           const block = { ...event.content_block! };
           const own = block.type === 'tool_use' && isOwnTool(block.name);
-          if (block.type === 'tool_use' && !own) result.harnessCalls = true;
+          const events = block.type === 'tool_use' && !own ? [event] : undefined;
+          if (events) result.harness.push(events);
+          const filter = block.type === 'text' ? createFilter() : undefined;
+          if (filter && typeof block.text === 'string') block.text = filter.push(block.text);
           result.blocks.push(block);
-          const index = own ? null : nextIndex++;
-          open.set(event.index!, { block, json: '', index });
-          if (index !== null) await write(index === event.index ? raw : frame({ ...event, index }));
+          const index = own || events ? null : nextIndex++;
+          open.set(event.index!, { block, json: '', index, events, filter });
+          if (index !== null) await write(frame({ ...event, content_block: block, index }));
           continue;
         }
         case 'content_block_delta':
         case 'content_block_stop':
           if (!slot) throw new Error(`Upstream sent ${event.type} for a block that is not open`);
+          if (slot.events) {
+            slot.events.push(event);
+            if (event.type === 'content_block_stop') open.delete(event.index!);
+            continue;
+          }
+          if (slot.filter && event.delta?.type === 'text_delta') {
+            event.delta.text = slot.filter.push(event.delta.text as string);
+          }
           if (event.delta?.type === 'input_json_delta') slot.json += event.delta.partial_json as string;
           else if (event.delta) addDelta(slot.block, event.delta);
           if (event.type === 'content_block_stop') {
             open.delete(event.index!);
+            const tail = slot.filter?.flush();
+            if (tail) {
+              const delta = { type: 'text_delta', text: tail };
+              addDelta(slot.block, delta);
+              await write(frame({ type: 'content_block_delta', index: slot.index!, delta }));
+            }
             if (slot.index === null) result.calls.push({ id: slot.block.id as string, name: slot.block.name as string, json: slot.json });
             if (slot.index === null || slot.json) slot.block.input = parseInput(slot.json);
           }
-          if (slot.index !== null) await write(slot.index === event.index ? raw : frame({ ...event, index: slot.index }));
+          if (slot.index !== null) await write(frame({ ...event, index: slot.index }));
           continue;
         case 'message_delta':
           mergeUsage(result.usage, event.usage);
@@ -149,12 +182,14 @@ export async function relayMessage({ turn, send }: Omit<Exchange, 'write'>, firs
     const message = JSON.parse(await text(reply)) as Json & { content: Block[]; usage?: Json };
     turn.usage(contextTokens(message.usage ?? {}));
     const own = message.content.filter(block => block.type === 'tool_use' && isOwnTool(block.name));
-    content.push(...message.content.filter(block => !own.includes(block)));
+    content.push(...message.content.filter(block => block.type !== 'tool_use'));
     const outcomes = message.stop_reason === 'tool_use'
       ? turn.run(own.map(block => ({ id: block.id as string, name: block.name as string, json: JSON.stringify(block.input) }))) : [];
-    const harnessCalls = message.content.some(block => block.type === 'tool_use' && !own.includes(block));
-    if (!outcomes.length || harnessCalls || round === maxRounds) {
-      const stopped = outcomes.length && !harnessCalls;
+    const { lines, stuck } = turn.feedback(outcomes);
+    const harness = message.content.filter(block => block.type === 'tool_use' && !own.includes(block));
+    content.push(...lines.map(text => ({ type: 'text', text })), ...harness);
+    if (!outcomes.length || harness.length || stuck || round === maxRounds) {
+      const stopped = outcomes.length && !harness.length;
       return { rounds: round, status: 200, body: { ...message, content, ...(stopped ? { stop_reason: 'max_tokens' } : {}) } };
     }
     reply = await send(turn.next(message.content, outcomes));

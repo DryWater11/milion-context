@@ -73,8 +73,7 @@ function isDirective(message: Message | undefined) {
     && typeof message.output_config === 'object' && message.output_config !== null;
 }
 
-/** Later rounds without system notes only need this step. */
-export function dedupeAdjacentOutputConfig(messages: Message[]) {
+function dedupeAdjacentOutputConfig(messages: Message[]) {
   return messages.filter((message, i) => !isDirective(message) || !isDirective(messages[i + 1]));
 }
 

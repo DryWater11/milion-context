@@ -6,6 +6,14 @@
 
 ## History
 
+**2026-12-24 · P2 step 4 · Other tools and visible markers**
+- `decompress`, `search_context` and `acp_status` run in the proxy; `[ACP]` lines show the user what happened and never go upstream.
+- Eight more replay cases pass; 4 are `todo` for steps 5 and 6. Four new accepted differences: export location, status text,
+  failed rounds, a stricter text filter.
+- A real session showed that a failed call ended the turn with an API error, as billion-context's request would; fixed.
+- billion-context's text filter could cut off a real answer; ours keeps the text when in doubt.
+- Tests 115/115 plus 4 todo, kernel tests 1706/1706, typecheck and lint clean; the live compress test passes.
+
 **2026-12-24 · P2 step 3 · Matching requests**
 - Prompt, tool list, message references, nudges, token counts, cache marks and reasoning now match billion-context's requests.
 - Six more replay cases pass; the remaining 12 are `todo` for steps 4–6. One new accepted difference: cache marks never exceed 4.
@@ -100,6 +108,10 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 | Offers `acp_cache`, a report on prompt-cache hits | Not built |
 | Offers `acp_read_original_image` even when `jimp` is missing and nothing can be shrunk | Offered only with image shrinking on |
 | Its automatic cache marks ignore the client's `system` marks and can exceed the API's limit of 4 | Counts every mark and stays within 4 |
+| `decompress` writes to any path the model names and overwrites files there | Always a new file in our own folder; the model's path only supplies the name |
+| `acp_status` names billion-context, its SQLite storage and its cache routing | Names milion-context and leaves those lines out |
+| After a round in which every call failed, the request ends with an assistant message, which the API rejects | The calls and their full results are sent as usual |
+| The filter for imitated tags can delete real text, such as code comparing with a variable named like a tag | A tag's attributes must be `tokens`, `type` or `time`; when in doubt the text stays |
 
 **Facts, 2026-12-24.** Source: tag v0.1.219 of `github.com/ranxianglei/billion-context`.
 - Request side: `src/server/prepare-anthropic.ts`. Loop: `src/loop/core.ts`, `src/loop/adapter-anthropic.ts`. Tools: `applyRanges` in `src/stream.ts`,
@@ -112,10 +124,8 @@ list, delete and expiry (M2); the web UI (M3); pi (M4). Until M2, test sessions 
 - Claude Code puts `system` messages inside `messages` and moves its `cache_control` marks each turn.
 
 **Steps**
-4. `decompress`, `search_context`, `acp_status` and the visible markers · two-way · blocked by: none · verify: `node --test tests/replay.test.ts tests/tools.test.ts`
-   exits 0 with no `todo` for step 4
 5. Session folders: atomic saving, resume, fork, subagents, `/compact`, stop on failure; a lint rule for the data directory seam ·
-   folder layout one-way · blocked by: 4 · verify: `node --test tests/sessions.test.ts tests/replay.test.ts && npm run lint` exits 0, covering a proxy
+   folder layout one-way · blocked by: none · verify: `node --test tests/sessions.test.ts tests/replay.test.ts && npm run lint` exits 0, covering a proxy
    restart, a damaged `state.json` left byte-identical with nothing sent upstream, and a session ID found nowhere after its folder is deleted
 6. Large-result storage and `acp_retrieve`, off by default; its replay case is recorded with the feature on · two-way · blocked by: 5 ·
    verify: `node --test tests/replay.test.ts tests/large-results.test.ts` exits 0 with no `todo` for step 6

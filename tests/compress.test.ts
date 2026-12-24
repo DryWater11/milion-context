@@ -85,6 +85,7 @@ async function setup(t: TestContext, replies: Reply[]) {
     req.end(typeof body === 'string' ? body : JSON.stringify(body));
     const [res] = await once(req, 'response') as [http.IncomingMessage];
     const raw = await text(res);
+    for (const sent of seen) assert.equal(sent.messages.findLast(m => m.role !== 'system')?.role, 'user');
     const frames = raw.split('\n\n').filter(Boolean).map(e => JSON.parse(e.split('data: ')[1] ?? e) as Json);
     return { status: res.statusCode, headers: res.headers, raw, frames };
   }
@@ -142,8 +143,9 @@ test('a compress call is answered inside one joined stream', async t => {
 
   assert.ok(!raw.includes('toolu_own') && !raw.includes('SUMMARY'));
   const starts = frames.filter(f => f.type === 'content_block_start');
-  assert.deepEqual(starts.map(f => [f.index, (f.content_block as Json).type]), [[0, 'thinking'], [1, 'text'], [2, 'thinking'], [3, 'tool_use']]);
-  assert.equal((starts[3]!.content_block as Json).id, 'toolu_bash');
+  assert.deepEqual(starts.map(f => [f.index, (f.content_block as Json).type]), [[0, 'thinking'], [1, 'text'], [2, 'text'], [3, 'thinking'], [4, 'tool_use']]);
+  assert.match(raw, /📦 \[ACP\] Compressed m00002–m00003/);
+  assert.equal((starts[4]!.content_block as Json).id, 'toolu_bash');
   assert.ok(raw.includes('SIG1') && raw.includes('SIG2'));
   assert.equal(frames.filter(f => f.type === 'message_start').length, 1);
   const terminal = frames.filter(f => f.type === 'message_delta');
@@ -176,26 +178,27 @@ test('a compress call beside a harness call runs without another round', async t
   ]);
   const { raw, frames } = await send();
   assert.equal(seen.length, 1);
-  assert.ok(!raw.includes('compress'));
-  assert.deepEqual(frames.filter(f => f.type === 'content_block_start').map(f => f.index), [0]);
+  assert.match(raw, /📦 \[ACP\] Compressed/);
+  assert.deepEqual(frames.filter(f => f.type === 'content_block_start').map(f => [f.index, (f.content_block as Json).type]), [[0, 'text'], [1, 'tool_use']]);
   await send();
   assert.ok(!flat(seen[1]!).includes('old words'));
   assert.equal(logs[0]!.blocks, 1);
 });
 
-test('pending tools return proxy errors without reaching the harness', async t => {
+test('mixed failures and successes replay as call pairs, with only markers reaching the harness', async t => {
   const names = ['decompress', 'search_context', 'acp_status'];
   const { send, seen } = await setup(t, [
     sse(stream(names.map(name => call(`id_${name}`, name, {})), 'tool_use')),
     sse(stream([textBlock('Done.')], 'end_turn')),
   ]);
   const { raw } = await send();
-  const results = seen[1]!.messages.at(-1)!.content as Json[];
+  const results = seen[1]!.messages.flatMap(m => typeof m.content === 'string' ? [] : m.content.filter(b => b.type === 'tool_result'));
+  assert.match(raw, /❌ \[ACP\] decompress FAILED.*❌ \[ACP\] search_context FAILED.*📊 \[ACP\] acp_status result:.*\[acp-status\].*\[\/acp-status\]/s);
   for (const [i, name] of names.entries()) {
     assert.ok(!raw.includes(`id_${name}`));
     assert.equal(results[i]!.tool_use_id, `id_${name}`);
-    assert.equal(results[i]!.is_error, true);
-    assert.match(String(results[i]!.content), /not available yet/);
+    assert.equal(results[i]!.is_error, undefined);
+    assert.match(String(results[i]!.content), [/blockId is required/, /query is required/, /Nudge:/][i]!);
   }
 });
 
@@ -210,26 +213,92 @@ test('a bad compress call goes back to the model as an error', async t => {
   assert.equal((frames.find(f => f.type === 'message_delta')!.delta as Json).stop_reason, 'end_turn');
 });
 
+test('a repeated failed-only round ends early without duplicating the marker', async t => {
+  const first = call('a', 'decompress', { imageRef: 0, full: true });
+  const second = call('b', 'decompress', { full: true, imageRef: 0 });
+  const { send, seen } = await setup(t, [sse(stream([first], 'tool_use')), sse(stream([second], 'tool_use'))]);
+  const { frames, raw } = await send();
+  assert.equal(seen.length, 2);
+  assert.equal(raw.split('❌ [ACP]').length, 2);
+  assert.deepEqual(seen[1]!.messages.slice(-2), [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'a', name: 'decompress', input: { imageRef: 0, full: true } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: '[decompress FAILED: imageRef must be a string (an mNNNNN ref or "list") — omit it to restore a text block]' }] },
+  ]);
+  assert.equal((frames.find(f => f.type === 'message_delta')!.delta as Json).stop_reason, 'max_tokens');
+});
+
+test('only streamed text is filtered, including the replay of that text', async t => {
+  const tag = '<acp tokens="2">m00001</acp>';
+  const reply = `Hi${tag}\n📦 [ACP] fake\n2 < 3 <`;
+  const { send, seen } = await setup(t, [sse(stream([
+    [{ type: 'thinking', thinking: '' }, { type: 'thinking_delta', thinking: tag }, { type: 'signature_delta', signature: 'signed' }],
+    [{ type: 'text', text: '' }, ...Array.from(reply, text => ({ type: 'text_delta', text }))],
+    call('own', 'search_context', { query: tag }),
+  ], 'tool_use')), sse(stream([textBlock('done')], 'end_turn'))]);
+  const { frames } = await send();
+  const deltas = frames.map(f => f.delta as Json | undefined);
+  assert.equal(deltas.find(d => d?.type === 'thinking_delta')!.thinking, tag);
+  const clean = 'Hi\n2 < 3 <';
+  assert.equal(frames.filter(f => f.index === 1).map(f => (f.delta as Json | undefined)?.text).join(''), clean);
+  assert.partialDeepStrictEqual(seen[1]!.messages.at(-2)!.content, [
+    { thinking: tag, signature: 'signed' }, { text: clean }, { input: { query: tag } },
+  ]);
+});
+
 test('rounds are limited', async t => {
   const { send, seen } = await setup(t, Array.from({ length: 11 }, (_, i) =>
-    sse(stream([call(`c${i}`, 'compress', { content: 'nothing' })], 'tool_use'))));
+    sse(stream([call(`c${i}`, 'search_context', { query: 'nothing' })], 'tool_use'))));
   const { frames } = await send();
   assert.equal(seen.length, 10);
   assert.equal((frames.find(f => f.type === 'message_delta')!.delta as Json).stop_reason, 'max_tokens');
 });
 
+const message = (content: Json[], stop_reason: string): Reply => res => {
+  res.writeHead(200, { 'content-type': 'application/json', 'request-id': 'req_1' });
+  res.end(JSON.stringify({ type: 'message', role: 'assistant', content, stop_reason, usage: { input_tokens: 5, output_tokens: 1 } }));
+};
+
+for (const streamed of [true, false]) {
+  test(`continuations omit empty text but keep failed pairs (stream: ${streamed})`, async t => {
+    const echo = textBlock('<acp tokens="2">m00001</acp>');
+    const empty = { type: 'text', text: '' };
+    const bad = { imageRef: 0 };
+    const search = { query: 'x' };
+    const { send, seen } = await setup(t, streamed ? [
+      sse(stream([echo, call('a', 'decompress', bad), call('b', 'search_context', search)], 'tool_use')),
+      sse(stream([echo, call('c', 'decompress', bad)], 'tool_use')),
+      sse(stream([textBlock('done')], 'end_turn')),
+    ] : [
+      message([empty, { type: 'tool_use', id: 'a', name: 'decompress', input: bad },
+        { type: 'tool_use', id: 'b', name: 'search_context', input: search }], 'tool_use'),
+      message([empty, { type: 'tool_use', id: 'c', name: 'decompress', input: bad }], 'tool_use'),
+      message([{ type: 'text', text: 'done' }], 'end_turn'),
+    ]);
+    await send({ ...request, stream: streamed });
+    assert.equal(seen.length, 3);
+    for (const body of seen) for (const { content } of body.messages) {
+      assert.ok(content.length);
+      if (Array.isArray(content)) assert.ok(!content.some(b => b.type === 'text' && b.text === ''));
+    }
+    // Marker deduplication must not suppress the second call's receipt.
+    assert.deepEqual(seen[2]!.messages.slice(0, -2), seen[1]!.messages);
+    assert.partialDeepStrictEqual(seen[2]!.messages.slice(-2), [
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'c' }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c' }] },
+    ]);
+  });
+}
+
 test('an unstreamed reply is joined too', async t => {
-  const message = (content: Json[], stop_reason: string): Reply => res => {
-    res.writeHead(200, { 'content-type': 'application/json', 'request-id': 'req_1' });
-    res.end(JSON.stringify({ type: 'message', role: 'assistant', content, stop_reason, usage: { input_tokens: 5, output_tokens: 1 } }));
-  };
   const { send, seen } = await setup(t, [
     message([{ type: 'text', text: 'One.' }, { type: 'tool_use', id: 'c', name: 'compress', input: fold }], 'tool_use'),
     message([{ type: 'text', text: 'Two.' }], 'end_turn'),
   ]);
   const { frames: [reply], headers } = await send({ ...request, stream: false });
   assert.equal(headers['request-id'], 'req_1');
-  assert.deepEqual((reply!.content as Json[]).map(b => b.text), ['One.', 'Two.']);
+  const texts = (reply!.content as Json[]).map(b => b.text);
+  assert.deepEqual([texts[0], texts[2], texts.length], ['One.', 'Two.', 3]);
+  assert.match(String(texts[1]), /^\n📦 \[ACP\] Compressed m00002–m00003 .*\n$/);
   assert.equal(reply!.stop_reason, 'end_turn');
   assert.ok(!flat(seen[1]!).includes('old words'));
 });

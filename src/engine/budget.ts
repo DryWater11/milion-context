@@ -2,7 +2,7 @@ import { countMessageTokens, defaultCountTokens } from '#acp-kernel';
 import { anthropicToCore, extractSystem, type AnthropicRequestBody } from '#acp-kernel/wire';
 
 // Pixel reserve from billion-context 0.1.219, src/image-tokens.ts. Only read headers, never decode pixels.
-function dimensions(data: string): [number, number] | undefined {
+export function dimensions(data: string): [number, number] | undefined {
   const b = Buffer.from(data.slice(0, 64), 'base64');
   if (b.length >= 24 && b.readUInt32BE() === 0x89504e47) return [b.readUInt32BE(16), b.readUInt32BE(20)];
   if (b.length >= 10 && b.toString('ascii', 0, 3) === 'GIF') return [b.readUInt16LE(6), b.readUInt16LE(8)];

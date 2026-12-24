@@ -11,9 +11,47 @@ import { driver, fixtures, listen, normalize, type Body } from './replay-driver.
 const allowedDifferences = [
   { tool: 'acp_cache', row: 'Offers acp_cache, a report on prompt-cache hits | Not built' },
   { tool: 'acp_read_original_image', row: 'Offers acp_read_original_image even when jimp is missing and nothing can be shrunk | Offered only with image shrinking on' },
+  { report: 'acp_status', row: 'Reference host, SQLite storage and prompt-cache routing | Local host only' },
+  { failure: 'compress', row: 'Failed-only assistant prefill | Replay the call and full user-role receipt' },
 ];
-function applyAllowances(actual: Body[], expected: Body[]) {
-  for (const { tool, row } of allowedDifferences) {
+
+function localStatus(expected: Body[]) {
+  const messages = expected.at(-1)!.messages as Body[];
+  const [call] = messages.at(-2)!.content as Body[];
+  const [result] = messages.at(-1)!.content as Body[];
+  assert.equal(call!.name, 'acp_status');
+  assert.equal(result!.type, 'tool_result');
+  assert.equal(result!.tool_use_id, call!.id);
+  const report = result!.content as string;
+  const header = 'ACTIVE SURFACE: pack=default | host=billion-context 0.1.219 (9c4e7d4b)';
+  const footer = '\n\nSTORAGE — storage: sqlite (unified-only, json envelope off)\n\n' +
+    'PCK SELF-STAMPING OFF BY DEFAULT (instance-level, #5079): bili no longer adds OpenAI\'s prompt_cache_key to requests on its own. If your upstream routes prefix cache by this key (relays such as workbuddy panel/hub, account pools), turn it back on: set "promptCache": {"routing": "auto"} in billion-context.json or use the web UI switch (or ACP_PROMPT_CACHE_ROUTING=auto) — otherwise traffic may route randomly and miss the prefix cache. Direct official-API users can ignore this.';
+  assert.ok(report.startsWith(header + '\n\n') && report.endsWith(footer));
+  result!.content = 'ACTIVE SURFACE: pack=default | host=milion-context' + report.slice(header.length, -footer.length);
+}
+
+function failedContinuation(actual: Body[], expected: Body[]) {
+  const failure = "Compression FAILED: no valid ranges parsed (kind=content-not-array, dropped=1). Rejected entries: entry 0: line entry: no mNNNNN/bN refs in header. Your 'content' was not plain line-form text: do not JSON-encode anything — each range starts with a header line 'mNNNNN–mNNNNN optional topic' and its summary markdown on the following lines. compress takes ONE 'content' STRING holding every range: each block starts with its header line 'mNNNNN–mNNNNN optional topic' followed by that block's summary markdown. startId/endId are mNNNNN message refs from the conversation (call acp_status to see current refs). Current compressible ranges (use these refs exactly as listed): Compressible ranges (1, oldest first): m00001–m00006  6 msgs  2.1K [tool 0% | text 100%] · 3 user msgs Do not repeat the rejected call unchanged; use only the eligible ranges listed here. Re-issue the compress call using those eligible refs. This failure only concerns the compress call. Return to the original task now and continue it (visible output or a tool call).";
+  const recorded = expected[1]!.messages as Body[];
+  assert.deepEqual(recorded.at(-1), { role: 'assistant', content: [{ type: 'text', text: `\n❌ [ACP] ${failure}\n` }] });
+  const pair = [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_compress', name: 'compress', input: { content: 'not a range' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_compress', content: `[${failure}]` }] },
+  ];
+  assert.deepEqual((actual[1]!.messages as Body[]).slice(-2), pair);
+  recorded.splice(-1, 1, ...pair);
+}
+
+function applyAllowances(name: string, actual: Body[], expected: Body[]) {
+  for (const { tool, report, failure, row } of allowedDifferences) {
+    if (failure) {
+      if (name === 'failure') failedContinuation(actual, expected);
+      continue;
+    }
+    if (report) {
+      if (name === 'status') localStatus(expected);
+      continue;
+    }
     for (const body of actual) {
       assert(!(body.tools as Body[]).some(t => t.name === tool), `unexpected local tool: ${row}`);
     }
@@ -26,7 +64,6 @@ function applyAllowances(actual: Body[], expected: Body[]) {
 }
 
 const pending: Record<string, number> = {
-  compress: 4, mixed: 4, failure: 4, decompress: 4, search: 4, status: 4, compaction: 4, 'side-reply': 4,
   subagent: 5, resume: 5, fork: 5,
   large: 6,
 };
@@ -100,7 +137,7 @@ test('replay billion-context 0.1.219', async t => {
     const expected = fixture(script.name);
     const seen = await replay.play(script, i);
     const actual = JSON.parse(JSON.stringify(seen, (_, v: unknown) => typeof v === 'string' ? normalize(v) : v)) as Body[];
-    applyAllowances(actual, expected);
+    applyAllowances(script.name, actual, expected);
     if (script.name === 'compress') {
       await check('compress before marker feedback', actual.slice(0, 2), expected.slice(0, 2));
     }

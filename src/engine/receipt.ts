@@ -22,6 +22,7 @@ function rejected({ kind, invalidItems: n, invalidReasons }: Parsed['diagnostics
 // breaker have different reset rules. A no-op touches neither; no-net-shrink touches only history.
 export function createReceipts() {
   const keys: string[] = [];
+  let lastCause = '';
   let failures = 0, expires = 0, rescued = false;
   let commits = 0;
   function repeat(key: string) {
@@ -37,6 +38,7 @@ export function createReceipts() {
     return ++failures;
   }
   return {
+    breaker: () => Date.now() <= expires ? { failures, lastCause } : {},
     armed: () => failures >= 3 && Date.now() <= expires,
     rescued: () => rescued,
     rescue: () => { rescued = true; },
@@ -53,6 +55,7 @@ export function createReceipts() {
       if (n > 3) return `[Compression refused: the compress circuit breaker is still armed (${n} consecutive failures) and this range folded nothing — while it stays armed, ranges like it keep failing identically and their diagnostics are withheld. Do not re-issue any previously refused range. If an emergency nudge has named a larger compressible range, fold that one instead: one substantial fold clears the breaker (a trivial one that saves almost nothing does not count) or 10 minutes without a failing call disarm it. Otherwise continue your task without compressing.]`;
       const errs = result.errors.join('; ');
       const cause = failureCause(errs);
+      lastCause = cause;
       const rev = reversed ? ` Note: startId > endId in range(s) ${reversed} — your refs were reversed; they were normalized to ascending order before evaluation, so check your ref order.` : '';
       const { beyond, clamp, snapshot } = frontier(state, ranges, messages.length);
       const total = messages.reduce((sum, m) => sum + (m.text?.length ?? 0), 0);
@@ -75,7 +78,7 @@ export function createReceipts() {
     success(saved: number) {
       commits++;
       keys.length = 0;
-      if (saved >= 500) { failures = 0; rescued = false; }
+      if (saved >= 500) { lastCause = ''; failures = 0; rescued = false; }
     },
   };
 }

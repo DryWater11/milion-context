@@ -1,13 +1,16 @@
 import {
-  activeBlocks, createCore, createInitialState, defaultConfig, defaultCountTokens,
+  activeBlocks, highestUsedIndex, createCore, createInitialState, defaultConfig, defaultCountTokens,
   hideConsumedCompressCalls, parseCompressArgs, type CoreMessage,
 } from '#acp-kernel';
 import { anthropicToCore, coreToAnthropic, type AnthropicRequestBody, type AnthropicWireMessage, type BiliMessage } from '#acp-kernel/wire';
+import { createAnalysis, status } from './status.ts';
+import { capture, createArchive, restore, search, argumentsOf, type Write } from './restore.ts';
+import { markers, strip } from './markers.ts';
 import { settings } from '../settings.ts';
 import { createReceipts, noOp, receipt, recovery } from './receipt.ts';
 import { createBudget } from './budget.ts';
 import { inject, createNudge } from './inject.ts';
-import { createMarks, finish, dedupeAdjacentOutputConfig } from './marks.ts';
+import { createMarks, finish } from './marks.ts';
 export { isOwnTool } from './inject.ts';
 
 export type Body = AnthropicRequestBody;
@@ -97,10 +100,27 @@ function reasoningToDrop(msgs: ReturnType<typeof anthropicToCore>['msgs']) {
 
 function newSession() {
   const receipts = createReceipts();
-  return { state: createInitialState(), budget: createBudget(), mark: createMarks(), receipts, nudge: createNudge(receipts), held: false };
+  return { archive: createArchive(), analysis: createAnalysis(), emitted: new Set<string>(), measuredAt: 0,
+    state: createInitialState(), budget: createBudget(), mark: createMarks(), receipts, nudge: createNudge(receipts), held: false };
 }
 
-export function createEngine() {
+type Outcome = { call: OwnCall; ok: boolean; text: string };
+
+// billion-context loop/core.ts: only the first line classifies a mutating failure.
+function failed({ call, text }: Outcome) {
+  return (call.name === 'compress' || call.name === 'decompress') && text.trimStart().split('\n', 1)[0]!.includes('FAILED');
+}
+
+function signature({ call }: Outcome) {
+  let json = call.json;
+  try {
+    const args = JSON.parse(json) as unknown;
+    if (args && typeof args === 'object' && !Array.isArray(args)) json = JSON.stringify(Object.fromEntries(Object.entries(args).sort(([a], [b]) => a < b ? -1 : 1)));
+  } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  return `${call.name}:${json}`;
+}
+
+export function createEngine(write: Write = () => { throw new Error('No export writer'); }) {
   const core = createCore({ timestamps: true });
   const config = defaultConfig(settings.modelContextLimit, {
     nudge: {
@@ -118,13 +138,15 @@ export function createEngine() {
     let session = sessions.get(key);
     if (!session) sessions.set(key, session = newSession());
     const current = session;
-    const inbound = { ...original, messages: withResultContent(original.messages) };
+    const seen = new Set<string>(), failures = new Set<string>();
+    const inbound = { ...original, messages: withResultContent(strip(original.messages, current.emitted)) };
     const { msgs, cacheControls } = anthropicToCore(inbound);
     const wire = extensions();
     wire.remember(inbound.messages, msgs);
     const drop = reasoningToDrop(msgs);
     const { budget, nudge, receipts } = current;
     let records: CoreMessage[] = [];
+    let nextRecord = 0;
 
     function fold(first: boolean) {
       const count = first ? budget.count(inbound, msgs) : { tokenCount: budget.baseline() };
@@ -142,6 +164,11 @@ export function createEngine() {
     function restoreStamps() {
       Object.assign(current.state.nudge, { lastNudgeShownTokens, lastShownByTier });
     }
+    // The reference's first post-fold ledger alignment freezes the old timestamp seats.
+    if (current.state.blocks.length && !current.state.refLedgerAligned) {
+      current.state.timestampsHighWaterRefSeq = highestUsedIndex(current.state.messageRefs);
+      current.state.refLedgerAligned = true;
+    }
     const turn = fold(true);
     if (current.held) restoreStamps();
     let view = turn.messages.length ? turn.messages : msgs;
@@ -151,9 +178,25 @@ export function createEngine() {
     const outbound = nudge.append(messages, turn, config, current.held);
     const body = finish({ ...common, system: marks.system, messages: outbound }, original.messages);
     budget.sent(body);
+    current.analysis.observe(turn, outbound !== messages);
+
+    function execute(call: OwnCall) {
+      if (call.name === 'compress') return compress(call);
+      const args = argumentsOf(call.json);
+      if (call.name === 'acp_status') return status(args, {
+        core, config, state: current.state, view, msgs, billed: budget.status(), body, analysis: current.analysis,
+        measuredAt: current.measuredAt || undefined, restores: current.archive.restores, ...receipts.breaker(),
+      });
+      if (call.name === 'search_context') {
+        const id = typeof args.conversation_id === 'string' ? args.conversation_id.trim() : '';
+        const target = !id || id.toLowerCase() === 'current' ? current : sessions.get(id);
+        if (!target) return { ok: false, text: `[search_context FAILED: unknown session "${id}"]` };
+        return search(target.archive, target.state, args, target === current ? '' : id);
+      }
+      return restore(current.archive, current.state, args, write, msgs);
+    }
 
     function compress(call: OwnCall) {
-      if (call.name !== 'compress') return { ok: false, text: `${call.name} is not available yet.` };
       const parsed = parseCompressArgs(call.json, { callId: call.id });
       const { ranges } = parsed;
       const visible = view;
@@ -186,6 +229,8 @@ export function createEngine() {
         replaced += old === undefined ? block.compressedTokens : defaultCountTokens(old);
       }
       if (touched && replaced <= cost) return { ok: false, text: receipts.noShrink(ranges, replaced - cost, reversed.join(', ')) };
+      capture(current.archive, before, state, visible);
+      current.analysis.commit(result.tokensCompressed);
       current.state = state;
       receipts.success(result.tokensCompressed - cost);
       budget.credit(result.tokensCompressed);
@@ -202,33 +247,46 @@ export function createEngine() {
         }
       },
       /** Runs our calls from one reply. */
-      run: (calls: OwnCall[]) => calls.map(call => ({ call, ...compress(call) })),
+      run: (calls: OwnCall[]) => calls.map(call => ({ call, ...execute(call) })),
+      feedback(results: Outcome[]) {
+        const lines = markers(results, seen);
+        for (const line of lines) current.emitted.add(line);
+        const sigs = results.every(failed) ? results.map(signature) : [];
+        const stuck = sigs.length > 0 && sigs.every(sig => failures.has(sig));
+        for (const sig of sigs) failures.add(sig);
+        return { lines, stuck };
+      },
       /** The next body: the re-folded history, then every round so far with its results. */
-      next(blocks: Block[], results: { call: OwnCall; ok: boolean; text: string }[]) {
+      next(blocks: Block[], results: Outcome[]) {
         // Only a signed attempt rules out unsigned thinking on the next round (billion-context loop/core.ts).
         const signed = blocks.some(b => b.type === 'thinking' && b.signature);
         const content = signed ? blocks.filter(b => b.type !== 'thinking' || b.signature) : blocks;
-        const source = [
-          { role: 'assistant', content },
-          { role: 'user', content: results.map(({ call, ok, text }) => ({
-            type: 'tool_result', tool_use_id: call.id, content: text, ...(ok ? {} : { is_error: true }),
-          })) },
-        ] as AnthropicWireMessage[];
-        const round = anthropicToCore({ messages: source }).msgs.map((message, i) => ({ ...message, id: `mc_loop_${records.length + i}` }));
+        const prose = content.filter(b => b.type !== 'tool_use' && (b.type !== 'text' || b.text !== ''));
+        // Even failures need a user-role tool result: an assistant receipt is a rejected prefill.
+        const source: AnthropicWireMessage[] = [];
+        if (prose.length) source.push({ role: 'assistant', content: prose } as AnthropicWireMessage);
+        for (const { call, text } of results) {
+          const tool = content.find(b => b.type === 'tool_use' && b.id === call.id);
+          if (!tool) throw new Error(`Missing tool call ${call.id}`);
+          source.push({ role: 'assistant', content: [tool] } as AnthropicWireMessage,
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: text }] });
+        }
+        const round = anthropicToCore({ messages: source }).msgs.map(message => ({ ...message, id: `mc_loop_${nextRecord++}` }));
         wire.remember(source, round);
         records.push(...round);
-        records = hideConsumedCompressCalls(current.state, records).messages;
+        if (!results.some(failed)) records = hideConsumedCompressCalls(current.state, records).messages;
         // loop/core.ts checks the receipt's first line only. refreshFolded commits
         // the entire kernel state (including stamps), but never appends a nudge.
-        if (results.some(r => r.call.name === 'compress' && !r.text.trimStart().split('\n', 1)[0]!.includes('FAILED'))) {
+        if (results.some(r => r.call.name === 'compress' && !failed(r))) {
           view = fold(false).messages;
           budget.materialized();
         }
         const rebuilt = wire.render([...view, ...records], marks.cacheControls);
-        return { ...body, messages: dedupeAdjacentOutputConfig(rebuilt) };
+        return finish({ ...body, messages: rebuilt }, original.messages);
       },
       usage(tokens: number) {
         current.held = false; // A successful reply need not report usage.
+        if (tokens > 0) current.measuredAt = Date.now();
         budget.usage(tokens);
       },
       blocks: () => activeBlocks(current.state).length,

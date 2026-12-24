@@ -1,0 +1,51 @@
+import type { AnthropicWireMessage } from '#acp-kernel/wire';
+import type { OwnCall } from './host.ts';
+
+const icons = new Map([['compress', '📦'], ['decompress', '📤'], ['search_context', '🔍'], ['acp_status', '📊']]);
+
+// billion-context 0.1.219 loop/core.ts: dedupe by the entire receipt, not its visible first line.
+export function markers(results: readonly { call: OwnCall; ok: boolean; text: string }[], seen: Set<string>): string[] {
+  const lines: string[] = [];
+  for (const { call: { name }, text } of results) {
+    const key = `${name}\0${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // The reference chooses the icon from the receipt wording, even for successful calls.
+    const failed = text.includes('FAILED') || text.includes('not found') || text.includes('is required');
+    const icon = failed ? '❌' : icons.get(name) ?? '📦';
+    if (name === 'acp_status') {
+      lines.push(`\n${icon} [ACP] acp_status result:\n[acp-status]\n${text.trim()}\n[/acp-status]\n`);
+    } else {
+      const first = text.trimStart().split('\n', 1)[0]!.trimEnd();
+      lines.push(`\n${icon} [ACP] ${first.replace(/^\[/, '').replace(/\]$/, '').trim()}\n`);
+    }
+  }
+  return lines;
+}
+
+export function strip(messages: readonly AnthropicWireMessage[], emitted: ReadonlySet<string>): AnthropicWireMessage[] {
+  function clean(text: string) {
+    if (!emitted.size || !text.includes('[ACP]')) return text;
+    // The harness may trim either edge newline. Pad for matching only, and
+    // copy surviving slices from the original so adjacent prose is untouched.
+    const padded = `\n${text}\n`;
+    let from = 0, result = '';
+    for (let i = 0; i >= 0; i = padded.indexOf('\n', i + 1)) {
+      for (const marker of emitted) {
+        if (!padded.startsWith(marker, i)) continue;
+        result += text.slice(from, Math.max(0, i - 1));
+        from = i + marker.length - 1;
+        i = from;
+        break;
+      }
+    }
+    // Keep an empty slot as a space like billion-context marker/engine.ts, so refs don't shift.
+    return from ? result + text.slice(from) || ' ' : text;
+  }
+  return messages.map(message => {
+    if (message.role !== 'assistant') return message;
+    const { content } = message;
+    if (typeof content === 'string') return { ...message, content: clean(content) };
+    return { ...message, content: content.map(block => block.type === 'text' ? { ...block, text: clean(block.text) } : block) };
+  });
+}

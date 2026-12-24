@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createProxy, type Completion } from '../src/proxy.ts';
 import { createUpstream } from '../src/upstream.ts';
+import type { Body } from '../src/engine/host.ts';
 
 interface Event {
   type: string;
@@ -182,10 +183,20 @@ test('live compress in auto mode', async t => {
   const log: Completion[] = [];
   const diagnostics: string[] = [];
   const replies: string[] = [];
-  const mc = createProxy(upstream, info => log.push(info), message => diagnostics.push(message));
+  const received: string[] = [];
+  const sent: string[] = [];
+  const recorded: typeof upstream = { ...upstream, request(...args) {
+    if (args[2]) sent.push(args[2].toString());
+    return upstream.request(...args);
+  } };
+  const mc = createProxy(recorded, info => log.push(info), message => diagnostics.push(message));
   // Sits between Claude Code and the proxy to see the replies as Claude Code gets them.
   const tap = http.createServer((req, res) => {
     const { port } = mc.address() as AddressInfo;
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk)).on('end', () => {
+      if (req.headers['x-claude-code-request-class'] === 'main') received.push(Buffer.concat(chunks).toString());
+    });
     req.pipe(http.request({ port, host: '127.0.0.1', method: req.method, path: req.url, headers: req.headers }, reply => {
       res.writeHead(reply.statusCode!, reply.headers);
       if (req.headers['x-claude-code-request-class'] === 'main') {
@@ -209,6 +220,11 @@ test('live compress in auto mode', async t => {
       return id && reply.split('"safeguard_results"')[1]?.includes(`"${id}":{"type":"evaluated"`);
     }), 'no safeguard result for a call on a joined reply');
     assert.ok(!replies.join('').includes('"name":"compress"'), 'a compress call reached Claude Code');
+    // Claude Code stores our marker as model text and sends it back; it must not reach the model.
+    const marked = (body: string) => (JSON.parse(body) as Body).messages
+      .some(m => m.role === 'assistant' && JSON.stringify(m.content).includes('[ACP] Compressed'));
+    assert.ok(received.some(marked), 'Claude Code did not send the marker back');
+    assert.ok(sent.length && !sent.some(marked), 'a marker was sent upstream');
   } finally {
     t.diagnostic([...diagnostics, ...log.map(r => JSON.stringify(r))].join('\n'));
     for (const server of [tap, mc]) {

@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { route, uncompressible } from './claude-code.ts';
+import { write as writeExport } from './export.ts';
 import { createEngine, type Body, type Turn } from './engine/host.ts';
 import { relayMessage, relayStream } from './loop.ts';
 import { forwardedHeaders, maxHeaderSize, requestTarget, type Upstream } from './upstream.ts';
@@ -20,7 +21,7 @@ export interface Completion {
 }
 
 export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}) {
-  const engine = createEngine();
+  const engine = createEngine(writeExport);
   const warned = new Set<string>();
   function warnOnce(message: string) {
     if (!warned.has(message)) warn(message);
