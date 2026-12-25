@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { parseArgs } from 'node:util';
+import { format, parseArgs } from 'node:util';
 import manifest from '../package.json' with { type: 'json' };
 import { createConfig, UsageError } from './config.ts';
 import { connect } from './connect.ts';
@@ -91,6 +91,13 @@ function serve(args: string[]) {
     const address = server.address();
     if (!address || typeof address === 'string') return;
     console.error(`Listening on http://${address.address}:${address.port} upstream=${base.host} proxy=${proxy?.host ?? 'direct'}`);
+    if (logs) {
+      // mc start closes our stderr once we answer. A later write there, such as a kernel warning, must not end the proxy.
+      process.stderr.on('error', () => {});
+      for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+        console[method] = (...args: unknown[]) => { logs.warn(format(...args)); };
+      }
+    }
   });
   process.on('SIGINT', () => server.shutdown());
   process.on('SIGTERM', () => server.shutdown());

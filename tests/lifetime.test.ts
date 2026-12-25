@@ -6,6 +6,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { describe, test, type TestContext } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { control } from '../src/control.ts';
 import { status, stop } from '../src/lifetime.ts';
 import { createLogs } from '../src/logs.ts';
@@ -37,17 +39,18 @@ async function setup(t: TestContext, server?: http.Server, settings = {}) {
   const trap = http.createServer((_, res) => { res.end('unexpected proxy request'); });
   const proxy = `http://127.0.0.1:${await listen(trap)}`;
   t.after(() => { trap.close(); trap.closeAllConnections(); });
+  const env: Record<string, string> = {};
   async function run(...args: string[]) {
     const child = spawn(process.execPath, [cli, ...args], { cwd: args[0] === 'start' ? cwd : home,
       env: { ...process.env, USERPROFILE: home, HOME: home, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: proxy, http_proxy: proxy,
-        NO_PROXY: '', no_proxy: '' } });
+        NO_PROXY: '', no_proxy: '', ...env } });
     let out = '', err = '';
     child.stdout.setEncoding('utf8').on('data', (text: string) => { out += text; });
     child.stderr.setEncoding('utf8').on('data', (text: string) => { err += text; });
     const [code] = await once(child, 'close') as [number];
     return { code, out, err };
   }
-  return { cwd, home, port, data, run };
+  return { cwd, home, port, data, run, env };
 }
 
 const silent = { code: 0, out: '', err: '' };
@@ -69,6 +72,39 @@ describe('proxy lifetime', { concurrency: true, timeout: 20000 }, () => {
       const again = await run('stop');
       assert.equal(again.code, 0);
       assert.match(again.out, /not running/i);
+    } finally { await stopIfRunning(port); }
+  });
+
+  test('output after mc start has returned goes to the log and does not end the proxy', async t => {
+    const { port, run, home, data, env } = await setup(t);
+    const preload = join(home, 'preload.mjs'), trigger = join(home, 'trigger');
+    writeFileSync(preload, `
+      import { existsSync } from 'node:fs';
+      if (process.argv.includes('serve')) {
+        const timer = setInterval(() => {
+          if (!existsSync(${JSON.stringify(trigger)})) return;
+          clearInterval(timer);
+          process.stderr.write('raw output\\n');
+          process.emitWarning('runtime warning');
+          console.warn('[acp-kernel] %s', 'late warning');
+          setTimeout(() => console.error('last output'), 100);
+        }, 20);
+      }`);
+    env.NODE_OPTIONS = `--import=${pathToFileURL(preload).href}`;
+    try {
+      assert.deepEqual(await run('start'), silent);
+      const first = await status(port);
+      assert.ok(first);
+      writeFileSync(trigger, '');
+      const read = () => {
+        try { return readdirSync(join(data, 'logs')).map(name => readFileSync(join(data, 'logs', name), 'utf8')).join(''); } catch { return ''; }
+      };
+      const deadline = performance.now() + 5000;
+      while (!/last output|Uncaught/.test(read()) && performance.now() < deadline) await wait(20);
+      assert.doesNotMatch(read(), /Uncaught/);
+      assert.match(read(), /"warning":"\[acp-kernel\] late warning"/);
+      assert.match(read(), /"warning":"last output"/);
+      assert.equal((await status(port))?.pid, first.pid);
     } finally { await stopIfRunning(port); }
   });
 
