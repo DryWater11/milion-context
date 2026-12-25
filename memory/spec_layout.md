@@ -7,7 +7,7 @@ renamed.
 
 | File | What it does | Main items | Spec |
 |---|---|---|---|
-| `src/cli.ts` | The `mc` command: `--version`, `on`, `off`, `status`, `sessions`, `config`, `start`, `stop`, and `serve` with its options, request log and stop | `serve`, `configure` | [forwarding.md](arch/forwarding.md) |
+| `src/cli.ts` | The `mc` command: `--version`, `on`, `off`, `status`, `ui`, `sessions`, `config`, `start`, `stop`, and `serve` with its options, request log and stop | `serve`, `configure` | [forwarding.md](arch/forwarding.md) |
 | `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
 | `src/claude-code.ts` | Reads Claude Code's headers: which requests are compressed, and the session key | `route`, `uncompressible` | [claude-code.md](arch/claude-code.md) |
 | `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine` | [compression.md](arch/compression.md) |
@@ -29,8 +29,10 @@ renamed.
 | `src/settings.ts` | The settings and their defaults | `defaults`, `Settings` | [config.md](arch/config.md) |
 | `src/connect.ts` | `mc on` and `mc off`: edits Claude Code's settings and keeps the record to undo it | `connect`, `connectionStatus` | [claude-code.md](arch/claude-code.md) |
 | `src/status.ts` | `mc status`: connection, proxy, config files, problems | `reportStatus` | [claude-code.md](arch/claude-code.md) |
-| `src/lifetime.ts` | `mc start` and `mc stop`; asks the running proxy who it is | `start`, `stop`, `status` | [lifetime.md](arch/lifetime.md) |
-| `src/control.ts` | The control address `/_mc/` inside the proxy | `control`, `reserved` | [lifetime.md](arch/lifetime.md) |
+| `src/lifetime.ts` | `mc start`, `mc stop` and `mc ui`; asks the running proxy who it is | `start`, `stop`, `status`, `openUI` | [lifetime.md](arch/lifetime.md) |
+| `src/control.ts` | The control address `/_mc/` inside the proxy; serves the page and its data | `control`, `reserved`, `loadPage` | [lifetime.md](arch/lifetime.md) |
+| `src/ui/index.html`, `src/ui/style.css`, `src/ui/icon.svg` | The page's frame and look | — | [web-ui.md](arch/web-ui.md) |
+| `src/ui/app.js` | Tabs, the proxy's state, refreshing | `poll` | [web-ui.md](arch/web-ui.md) |
 | `src/logs.ts` | The background proxy's daily log files | `createLogs` | [lifetime.md](arch/lifetime.md) |
 | `src/upstream.ts` | The upstream client, the only module with outbound connections | `createUpstream` | [forwarding.md](arch/forwarding.md) |
 
@@ -61,6 +63,9 @@ renamed.
 | `tests/connect.test.ts` | `mc on` and `mc off` over settings files, failed writes, worktrees, the start hook | — | [claude-code.md](arch/claude-code.md) |
 | `tests/status.test.ts` | `mc status` over settings, records, config and proxy states | — | [claude-code.md](arch/claude-code.md) |
 | `tests/lifetime.test.ts` | Start, stop, the control address and the logs, with real background proxies | — | [lifetime.md](arch/lifetime.md) |
+| `tests/ui-access.test.ts` | Who may read the page and its data | — | [web-ui.md](arch/web-ui.md) |
+| `tests/ui.test.ts` | The page in a real browser | — | [web-ui.md](arch/web-ui.md) |
+| `tests/browser.ts` | Drives the installed Chrome or Edge | `withBrowser` | [web-ui.md](arch/web-ui.md) |
 | `tests/proxy.test.ts` | Forwarding against local servers: bytes, headers, streaming, cancel, errors, upstream proxy | — | [forwarding.md](arch/forwarding.md) |
 | `tests/compress.test.ts` | Folding and joined replies against a scripted fake model | — | [compression.md](arch/compression.md) |
 | `tests/requests.test.ts` | Injected prompt, tools, nudges and preserved fields | — | [compression.md](arch/compression.md) |
@@ -87,5 +92,6 @@ renamed.
 |---|---|---|---|
 | `package.json` | Scripts, the `mc` bin entry, dependency ranges | `typecheck`, `lint`, `test` | [spec_build.md](spec_build.md) |
 | `tsconfig.json` | Strict type check without output; only syntax Node can strip | `erasableSyntaxOnly` | [spec_build.md](spec_build.md) |
+| `src/ui/tsconfig.json` | Type check of the page through JSDoc | `checkJs` | [spec_build.md](spec_build.md) |
 | `tsconfig.kernel.json` | Compiles the vendored kernel to its `dist/`, mapping its self-imports to source | `paths` | [spec_build.md](spec_build.md) |
 | `eslint.config.js` | Lint rules; ignores `vendor/` and the skill scripts | `recommendedTypeChecked` | [spec_build.md](spec_build.md) |

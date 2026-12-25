@@ -72,11 +72,12 @@ export async function status(port: number, deadline = performance.now() + 4000) 
   const { name, version, pid, startedAt, uptime, inFlight } = reply.body;
   if (reply.status !== 200 || name !== 'milion-context' || typeof version !== 'string' || typeof pid !== 'number' ||
       typeof startedAt !== 'string' || typeof uptime !== 'number' || typeof inFlight !== 'number') throw busy(port);
-  return { name, version, pid, startedAt, uptime, inFlight };
+  return { name, version, pid, startedAt, uptime, inFlight, ui: reply.body.ui === true };
 }
 
 export async function start(port: number) {
-  if (await status(port)) return;
+  const current = await status(port);
+  if (current) return current;
   const child = spawn(process.execPath, [join(import.meta.dirname, 'cli.ts'), 'serve', '--port', String(port)], {
     cwd: import.meta.dirname, detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
     env: { ...process.env, MC_BACKGROUND: '1' },
@@ -91,7 +92,8 @@ export async function start(port: number) {
     while (performance.now() < deadline) {
       // Even after EADDRINUSE, another simultaneous start may have won.
       const died = failure;
-      if (await status(port, deadline)) return;
+      const running = await status(port, deadline);
+      if (running) return running;
       if (died) throw new Error(died);
       await wait(40);
     }
@@ -103,6 +105,17 @@ export async function start(port: number) {
     child.stderr.destroy();
     child.unref();
   }
+}
+
+export async function openUI(port: number) {
+  if (!(await start(port)).ui) throw new Error('This proxy has no web UI. Run mc stop and then mc start.');
+  const url = `http://127.0.0.1:${port}/_mc/ui`;
+  console.log(url);
+  const browser = process.env.BROWSER || (process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open');
+  // A detached browser must not lock the caller's directory on Windows.
+  const child = spawn(browser, [url], { cwd: import.meta.dirname, detached: true, stdio: 'ignore', windowsHide: true });
+  child.on('error', () => { /* The printed address still works. */ });
+  child.unref();
 }
 
 export async function stop(port: number, force: boolean) {

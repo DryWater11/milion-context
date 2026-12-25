@@ -3,7 +3,7 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 const kernel = { regex: '^#acp-kernel|(?:^|/)vendor/', message: 'Import the kernel only in src/engine/.' };
-const files = { regex: '^(?:node:)?fs(?:/|$)', message: 'Access files only in src/store.ts, src/sessions.ts, src/config.ts, src/connect.ts and src/logs.ts.' };
+const files = { regex: '^(?:node:)?fs(?:/|$)', message: 'Access files only in src/store.ts, src/sessions.ts, src/config.ts, src/connect.ts, src/control.ts and src/logs.ts.' };
 const staticImports = { selector: 'ImportExpression', message: 'Use static imports in src/.' };
 const outbound = [
   { regex: '^(?:node:)?(?:https|net|tls|http2|undici)(?:/|$)' },
@@ -14,7 +14,7 @@ export default defineConfig(
   // vendor/ is never edited here; .claude/ holds copied skill scripts.
   globalIgnores(['vendor/', 'dist/', 'prototypes/', '.claude/', '.hourglass/']),
   {
-    files: ['**/*.ts'],
+    files: ['**/*.ts', 'src/ui/**/*.js'],
     extends: [js.configs.recommended, tseslint.configs.recommendedTypeChecked],
     languageOptions: { parserOptions: { projectService: true } },
   },
@@ -28,7 +28,7 @@ export default defineConfig(
       ],
     },
   },
-  { files: ['**/*.js'], extends: [js.configs.recommended] },
+  { files: ['**/*.js'], ignores: ['src/ui/**'], extends: [js.configs.recommended] },
   {
     files: ['src/**/*.{ts,js}'],
     rules: { 'no-restricted-syntax': ['error', staticImports] },
@@ -45,10 +45,24 @@ export default defineConfig(
   },
   {
     files: ['src/**/*.{ts,js}'],
-    ignores: ['src/upstream.ts', 'src/lifetime.ts', 'src/store.ts', 'src/sessions.ts', 'src/config.ts', 'src/logs.ts', 'src/connect.ts'],
+    ignores: ['src/upstream.ts', 'src/lifetime.ts', 'src/control.ts', 'src/store.ts', 'src/sessions.ts', 'src/config.ts', 'src/logs.ts', 'src/connect.ts'],
     rules: {
       'no-restricted-globals': ['error', { globals: ['fetch'], checkGlobalObject: true }],
       'no-restricted-imports': ['error', { patterns: [kernel, files, ...outbound] }],
+    },
+  },
+  {
+    files: ['src/ui/**/*.js'],
+    rules: {
+      'no-undef': 'off', // checkJs knows the DOM globals.
+      'no-restricted-globals': 'off',
+      'no-restricted-imports': ['error', { patterns: [
+        { regex: '^(?!\\./[a-zA-Z0-9_/-]+\\.js$)', message: 'Import only local UI modules.' },
+      ] }],
+      'no-restricted-properties': ['error',
+        { property: 'innerHTML' }, { property: 'outerHTML' }, { property: 'insertAdjacentHTML' },
+        { object: 'document', property: 'write' },
+      ],
     },
   },
   {
@@ -67,7 +81,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['src/store.ts', 'src/sessions.ts', 'src/config.ts', 'src/logs.ts', 'src/connect.ts'],
+    files: ['src/control.ts', 'src/store.ts', 'src/sessions.ts', 'src/config.ts', 'src/logs.ts', 'src/connect.ts'],
     rules: {
       'no-restricted-globals': ['error', { globals: ['fetch'], checkGlobalObject: true }],
       'no-restricted-imports': ['error', { patterns: [kernel, ...outbound] }],

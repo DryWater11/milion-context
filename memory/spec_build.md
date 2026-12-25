@@ -38,13 +38,14 @@ One runtime dependency: `jimp` 1.6.1 (image shrinking, loaded only when used). D
 | `node src/cli.ts config` | Shows the settings for the current directory; `set` and `unset` edit them | yes, through its tests |
 | `node src/cli.ts start`, `node src/cli.ts stop [--force]` | Starts or stops the background proxy | yes, through its tests |
 | `node src/cli.ts on [--global]`, `node src/cli.ts off [--global]` | Connects or disconnects Claude Code; edits its settings file | yes, through its tests |
+| `node src/cli.ts ui` | Opens the page of the running proxy, starting it if needed | yes, through its tests |
 | `node src/cli.ts status` | Shows whether Claude Code here goes through the proxy, and what is wrong; only reads | yes |
 | `node src/cli.ts sessions [--all]`, `node src/cli.ts sessions delete <id> [--force]` | Lists or deletes saved sessions | yes, in a temporary home |
 | `npm run test:live` | Live test, see [spec_test.md](spec_test.md) | yes |
 | `npm run prepare` | Compiles the kernel alone, after an update | yes |
 | `npm run test:kernel` | The vendored kernel's own tests | yes |
 | `node scripts/update-kernel.ts --tag vX.Y.Z --proxy http://127.0.0.1:10808` | Replaces the kernel copy; about a minute | yes |
-| `npm run typecheck` | `tsc --noEmit`: the build check | yes |
+| `npm run typecheck` | `tsc --noEmit`, and the same for `src/ui/`: the build check | yes |
 | `npm run lint` | ESLint with the type-checked recommended rules; any warning fails | yes |
 | `npm test` | All tests in `tests/` | yes |
 | `node src/cli.ts --version` | Runs the CLI | yes, through its test |

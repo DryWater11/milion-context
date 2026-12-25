@@ -19,7 +19,7 @@
   "scripts": {
     "prepare": "node -e \"require('node:fs').rmSync('vendor/acp-kernel/dist', { recursive: true, force: true })\" && tsc -p tsconfig.kernel.json",
     "test:kernel": "node --import ./scripts/kernel-resolver.ts --test \"vendor/acp-kernel/tests/*.test.ts\"",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p src/ui",
     "lint": "eslint . --max-warnings 0",
     "test:live": "node --test tests/live.ts",
     "test": "node --test \"tests/**/*.test.ts\""

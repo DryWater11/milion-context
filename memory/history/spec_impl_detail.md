@@ -7,6 +7,15 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-25 · P4 step 1 · The page's frame
+
+- **Summary:** The proxy serves a local page with tabs and its own state, and `mc ui` opens it.
+- **Changes:** new `src/ui/`, `tests/ui-access.test.ts`, `tests/ui.test.ts`, `tests/browser.ts`; `src/control.ts` (page, data address, access rules), `src/lifetime.ts` (`openUI`), `src/cli.ts` (`ui`), `src/proxy.ts`, `eslint.config.js`,
+  `package.json` (type check of the page); [web-ui.md](../arch/web-ui.md). Built by pi.
+- **Decisions:** the page's files are read once when the proxy starts. `mc ui` recognises an older proxy by a field in the status reply, not by its version, because the version is always 0.0.0.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 306/308, 0 failures, 2 skipped; kernel tests 1706/1706. Three review rounds; the last found no defect, and its two test ideas were rejected or left to step 2.
+- **Issues and follow-ups:** the browser that `mc ui` opens was only tested through `BROWSER`, not with the real default browser. The live tests were not run.
+
 ## 2026-12-24 · P3 step 6 · Live acceptance
 
 - **Summary:** The daily path works with real Claude Code.

@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { control, reserved } from './control.ts';
+import { control, loadPage, reserved } from './control.ts';
 import { route, uncompressible } from './claude-code.ts';
 import { openStore, requestDirectory } from './store.ts';
 import { scheduleExpiry } from './sessions.ts';
@@ -25,6 +25,7 @@ export interface Completion {
 
 export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root?: string,
   config: Partial<Settings> | ((cwd: string, model: string) => Settings) = {}, onStop?: () => void) {
+  const page = loadPage();
   const engine = createEngine();
   const preparing = new Map<string, Promise<void>>();
   const active = new Map<string, { store: ReturnType<typeof openStore>; users: number }>();
@@ -59,7 +60,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
   server.on('checkExpectation', (req, res) => server.emit('request', req, res));
   server.on('request', (req, res) => {
     if (stopping) return req.socket.destroy();
-    if (reserved(requestTarget(req))) return control(req, res, inFlight, shutdown);
+    if (reserved(requestTarget(req))) return control(req, res, inFlight, shutdown, page);
     inFlight++;
     const time = new Date().toISOString();
     const start = performance.now();

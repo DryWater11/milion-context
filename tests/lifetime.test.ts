@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { describe, test, type TestContext } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { control } from '../src/control.ts';
 import { status, stop } from '../src/lifetime.ts';
 import { createLogs } from '../src/logs.ts';
@@ -37,9 +39,10 @@ async function setup(t: TestContext, server?: http.Server, settings = {}) {
   const trap = http.createServer((_, res) => { res.end('unexpected proxy request'); });
   const proxy = `http://127.0.0.1:${await listen(trap)}`;
   t.after(() => { trap.close(); trap.closeAllConnections(); });
+  const browser = { BROWSER: join(home, 'missing-browser'), NODE_OPTIONS: process.env.NODE_OPTIONS };
   async function run(...args: string[]) {
     const child = spawn(process.execPath, [cli, ...args], { cwd: args[0] === 'start' ? cwd : home,
-      env: { ...process.env, USERPROFILE: home, HOME: home, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: proxy, http_proxy: proxy,
+      env: { ...process.env, ...browser, USERPROFILE: home, HOME: home, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: proxy, http_proxy: proxy,
         NO_PROXY: '', no_proxy: '' } });
     let out = '', err = '';
     child.stdout.setEncoding('utf8').on('data', (text: string) => { out += text; });
@@ -47,7 +50,28 @@ async function setup(t: TestContext, server?: http.Server, settings = {}) {
     const [code] = await once(child, 'close') as [number];
     return { code, out, err };
   }
-  return { cwd, home, port, data, run };
+  function recordBrowser() {
+    const recorder = join(home, 'browser.mjs');
+    const opened = join(home, 'opened');
+    // Node as BROWSER resolves its first argument as a filename before the preload runs.
+    writeFileSync(recorder, `import { writeFileSync, renameSync } from 'node:fs';
+      if (!process.argv[1].endsWith('cli.ts')) {
+        const launch = { cwd: process.cwd(), args: process.argv.slice(1) };
+        const file = new URL('./launch', import.meta.url);
+        writeFileSync(file, JSON.stringify(launch));
+        renameSync(file, new URL('./opened', import.meta.url));
+        process.exit();
+      }`);
+    browser.BROWSER = process.execPath;
+    browser.NODE_OPTIONS = `--import=${pathToFileURL(recorder).href}`;
+    return async () => {
+      // The detached browser can start after the CLI exits.
+      for (let i = 0; i < 100 && !existsSync(opened); i++) await wait(30);
+      if (!existsSync(opened)) return;
+      return JSON.parse(readFileSync(opened, 'utf8')) as { cwd: string; args: string[] };
+    };
+  }
+  return { cwd, home, port, data, run, recordBrowser };
 }
 
 const silent = { code: 0, out: '', err: '' };
@@ -70,6 +94,32 @@ describe('proxy lifetime', { concurrency: true, timeout: 20000 }, () => {
       assert.equal(again.code, 0);
       assert.match(again.out, /not running/i);
     } finally { await stopIfRunning(port); }
+  });
+
+  test('ui starts once and prints the address even if the browser is missing', async t => {
+    const { port, run, recordBrowser } = await setup(t);
+    const url = `http://127.0.0.1:${port}/_mc/ui`;
+    try {
+      assert.deepEqual(await run('ui'), { ...silent, out: `${url}\n` });
+      const first = await status(port);
+      assert.ok(first?.ui);
+      const recorded = recordBrowser();
+      assert.deepEqual(await run('ui'), { ...silent, out: `${url}\n` });
+      const launch = await recorded();
+      assert.ok(launch);
+      assert.deepEqual(launch.args, [join(launch.cwd, url)]);
+      assert.equal((await status(port))?.pid, first.pid);
+    } finally { await stopIfRunning(port); }
+  });
+
+  test('ui asks for a restart instead of opening a proxy without the page', async t => {
+    const { run, recordBrowser } = await setup(t, http.createServer((_, res) => res.end(JSON.stringify(identity))));
+    const recorded = recordBrowser();
+    const result = await run('ui');
+    assert.equal(result.code, 1);
+    assert.equal(result.out, '');
+    assert.match(result.err, /^[^\r\n]*mc stop.*mc start.*\r?\n$/);
+    assert.equal(await recorded(), undefined);
   });
 
   test('foreign server is never asked to stop', async t => {

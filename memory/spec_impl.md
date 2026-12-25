@@ -181,9 +181,10 @@ button, access from other machines, languages other than English.
 - `metadata` in `src/store.ts` accepts unknown fields, so the older `mc` can read a `meta.json` with a label; it drops the label when it saves.
 
 **Steps**
-1. The page's frame: static files, access rules, header with the proxy's state, tabs, `mc ui`; type check and lint for `src/ui/` · two-way · blocked by: none · verify:
+1. **done 2026-12-25** The page's frame: static files, access rules, header with the proxy's state, tabs, `mc ui`; type check and lint for `src/ui/` · two-way · blocked by: none · verify:
    `node --test tests/ui-access.test.ts` (own page allowed; foreign `Host`, `Origin` and `Sec-Fetch-Site`, and a missing header refused; `/_mc/stop` still closed to browsers; nothing forwarded)
    and `node --test tests/ui.test.ts`, which drives the installed Chrome or Edge without a new dependency and skips when there is none
+   → page served at `/_mc/ui`, tests 306/308; open: `mc ui` with the real default browser
 2. Sessions: one reader shared with `mc sessions`, which yields between folders; the label; list, project filter, delete · one-way (`label` in `meta.json`) · blocked by: 1 · verify:
    `node --test tests/session-commands.test.ts tests/sessions.test.ts tests/ui.test.ts`, with cases for a label after `/compact`, a delete during a request, and a trace search that includes the label
 3. Session detail from saved state: chart, blocks, originals, subagents · two-way · blocked by: 2 · verify: `node --test tests/ui-detail.test.ts tests/ui.test.ts`, with

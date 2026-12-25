@@ -12,11 +12,12 @@ stay true, the bugs that must not come back, and the tests.
 | [forwarding.md](forwarding.md) | the proxy server, the upstream client, headers, streaming, cancelling, the upstream proxy | what is forwarded unchanged and what is not, error replies, socket leaks |
 | [compression.md](compression.md) | the engine host, the kernel, our tools and prompt, the loop that joins rounds, session state | folding per request, rounds, the joined stream, what survives |
 | [config.md](config.md) | settings and their defaults, the config files, `mc config`, how a request finds its project | precedence, the project search, broken files |
+| [web-ui.md](web-ui.md) | the page, its data addresses `/_mc/api/`, `mc ui` | who may ask, how a view refreshes, browser tests |
 | [lifetime.md](lifetime.md) | `mc start`, `mc stop`, the control address `/_mc/`, the log files | one background proxy, who may stop it, what a log may hold |
 
 ## The layers
 
-**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store and the settings editor. The rest is **planned**; only its direction and seams are decided.
+**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI's frame. The rest is **planned**; only its direction and seams are decided.
 
 ```
 cli (mc)  ──► settings editor        web UI (M3) ──► admin API
@@ -37,5 +38,5 @@ cli (mc)  ──► settings editor        web UI (M3) ──► admin API
   only the session store touches the session folders, only the config module the config files, only the log module the logs, only the settings editor its records; only the upstream client
   opens outbound connections, and only `src/lifetime.ts` calls the proxy itself.
 - **Enforced by:** import rules in `eslint.config.js` for the kernel (only `src/engine/`) and outbound connections (only
-  `src/upstream.ts`, and plain `http` in `src/lifetime.ts`), and file access (only `src/store.ts`, `src/sessions.ts`, `src/config.ts`, `src/connect.ts` and `src/logs.ts`).
+  `src/upstream.ts`, and plain `http` in `src/lifetime.ts`), and file access (only `src/store.ts`, `src/sessions.ts`, `src/config.ts`, `src/connect.ts` and `src/logs.ts`, and `src/control.ts` for the page's files).
   Only `src/connect.ts` may name a Claude Code settings file.

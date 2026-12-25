@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import manifest from '../package.json' with { type: 'json' };
 
@@ -20,19 +21,60 @@ export function reserved(target: string) {
 
 const startedAt = new Date(Date.now() - process.uptime() * 1000).toISOString();
 
-export function control(req: IncomingMessage, res: ServerResponse, inFlight: number, stop: (res: ServerResponse) => void) {
-  const { headers, method, url } = req;
+export function loadPage() {
+  const files = new Map<string, { type: string; body: Buffer }>();
+  for (const [name, type] of Object.entries({
+    'index.html': 'text/html', 'style.css': 'text/css', 'app.js': 'text/javascript', 'icon.svg': 'image/svg+xml',
+  })) {
+    const path = name === 'index.html' ? '/_mc/ui' : `/_mc/ui/${name}`;
+    files.set(path, { type, body: readFileSync(new URL(`./ui/${name}`, import.meta.url)) });
+  }
+  return files;
+}
+
+export function control(req: IncomingMessage, res: ServerResponse, inFlight: number, stop: (res: ServerResponse) => void,
+  files?: ReturnType<typeof loadPage>) {
+  const { headers, method, url = '' } = req;
   const port = req.socket.localPort;
   function reply(status: number, body: object = {}) {
     res.writeHead(status, { 'Content-Type': 'application/json', Connection: 'close' });
     res.end(JSON.stringify(body));
   }
-  if (headers['x-mc-control'] !== '1' || 'origin' in headers || 'sec-fetch-site' in headers ||
-      req.headersDistinct.host?.length !== 1 || ![`127.0.0.1:${port}`, `localhost:${port}`].includes(headers.host!)) {
+  const page = url === '/_mc/ui' || url.startsWith('/_mc/ui/');
+  const api = url.startsWith('/_mc/api/');
+  if (page || api) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  }
+  if (req.headersDistinct.host?.length !== 1 || ![`127.0.0.1:${port}`, `localhost:${port}`].includes(headers.host!)) {
     return reply(403);
   }
+  const site = headers['sec-fetch-site'];
+  if (page) {
+    if (method !== 'GET' || (site !== 'none' && site !== 'same-origin')) return reply(403);
+    const file = files?.get(url);
+    if (!file) return reply(404);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
+      "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    res.writeHead(200, { 'Content-Type': `${file.type}; charset=utf-8` });
+    res.end(file.body);
+    return;
+  }
+  if (headers['x-mc-control'] !== '1') return reply(403);
+  if (api) {
+    if (site !== 'same-origin' || ((method !== 'GET' || 'origin' in headers) && headers.origin !== `http://${headers.host}`)) {
+      return reply(403);
+    }
+    if (method === 'GET' && url === '/_mc/api/proxy') {
+      return reply(200, { version: manifest.version, port, uptime: process.uptime(), inFlight });
+    }
+    return reply(404);
+  }
+  if ('origin' in headers || 'sec-fetch-site' in headers) return reply(403);
   if (method === 'GET' && url === '/_mc/status') {
-    return reply(200, { name: 'milion-context', version: manifest.version, pid: process.pid, startedAt, uptime: process.uptime(), inFlight });
+    return reply(200, { name: 'milion-context', version: manifest.version, ui: true, pid: process.pid, startedAt, uptime: process.uptime(), inFlight });
   }
   if (method === 'POST' && url === '/_mc/stop') {
     if (headers['x-mc-pid'] !== String(process.pid) || headers['x-mc-started-at'] !== startedAt) return reply(412);

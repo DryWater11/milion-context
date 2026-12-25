@@ -10,7 +10,7 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 - **`mc start`** returns at once when our proxy answers on the configured port. Otherwise it starts `mc serve` hidden and detached, with `MC_BACKGROUND=1`, and
   waits up to 10 s until it answers. It prints nothing on success, because Claude Code adds a hook's output to the model's context, and exits 2 with one line on
   every failure, because only then does Claude Code show it to the user.
-- **The control address:** `GET /_mc/status` (name, version, process ID, start time, uptime, requests in progress) and `POST /_mc/stop`. A stop names the process ID and start
+- **The control address:** `GET /_mc/status` (name, version, whether it has the page, process ID, start time, uptime, requests in progress) and `POST /_mc/stop`. A stop names the process ID and start
   time of the proxy it is meant for; another one answers 412 and goes on. With requests in progress it answers 409, unless forced.
 - A timeout or a reset is undecided and is tried again for about 4 s. Only an answer that is not ours means another program holds the port.
 - **Logs:** `~/.local/share/milion-context/logs/<local date>.log`, written only by the background proxy: requests, warnings and a crash. Files older than 7 days are deleted at start
@@ -20,8 +20,8 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 
 - No process ID file, and nothing is killed by process ID except a child that `mc start` started itself and that did not come up.
 - Two starts at once leave one proxy, and both succeed.
-- Nothing under `/_mc/`, however it is spelled, is forwarded. Control calls need the header `X-MC-Control`, our own `Host`, and no `Origin` or `Sec-Fetch-Site`, so a web
-  page cannot make them.
+- Nothing under `/_mc/`, however it is spelled, is forwarded. `status` and `stop` need the header `X-MC-Control`, our own `Host`, and no `Origin` or `Sec-Fetch-Site`, so a web
+  page cannot call them. The page and its data have their own rules: [web-ui.md](web-ui.md).
 - A session or agent ID is in a log only as its first 8 characters. No request content, credentials or quoted JSON.
 - A log that cannot be written never breaks a request.
 
