@@ -1,10 +1,20 @@
 # milion-context — Implementation Status
 
-**Status:** genesis; milestones M0 and M1 are shipped; M2 is built (P3) and waits for the user's trial week; M3 is built (P4) and waits for the user's look at the page. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
+**Status:** genesis; milestones M0 and M1 are shipped; M2 is built (P3) and waits for the user's trial week; M3 is shipped (P4). Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
 
 **Rules:** `/bookkeep` holds the record rules (plans, the 10-entry History, the detail file).
 
 ## History
+
+**2026-12-25 · Fix · Background proxy survives a closed stderr**
+- A kernel warning written after `mc start` had closed the proxy's stderr ended the proxy, and with it all running sessions.
+- In the background, console output now goes to the log. Tests 370/372 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
+
+**2026-12-25 · P4 · Web UI, M3 complete**
+- `mc ui` opens a local page served by the proxy: sessions, what a session's context holds, settings and logs. Sessions can be deleted and settings changed there.
+- What the model receives is unchanged: five invented conversations gave byte for byte the same requests as before.
+- A live test follows a real Claude Code session in all four views; all 5 live tests pass. The user approved the page.
+- Tests 370/372 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
 
 **2026-12-24 · P3 step 6 · Live acceptance**
 - Real Claude Code works after a plain `mc on`: the start hook brings the proxy up before the first request, a project setting applies, and `mc off` restores the settings file byte for byte.
@@ -51,18 +61,6 @@
 - `jimp` 1.6.1 is the first runtime dependency, loaded only when an image qualifies.
 - New replay case `image`, recorded from a temporary copy of billion-context. One new accepted difference: images in protected messages stay as they are.
 - Tests 181/181, kernel tests 1706/1706, typecheck and lint clean; the live compress test and a real session with shrinking on pass.
-
-**2026-12-24 · P2 step 6 · Large-result storage**
-- Off by default. When on, tool results of about 4000 tokens or more are replaced by a short placeholder, and `acp_retrieve` returns the original.
-- Originals live in the session's `state.json`; retrieved large ones go to its `exports/`. `decompress` can restore part of a block.
-- The last replay case passes, so no comparison is `todo`. Two new accepted differences: export location, range restore beside a harness tool.
-- Tests 170/170, kernel tests 1706/1706, typecheck and lint clean; the live compress test and a real session with storage on pass.
-
-**2026-12-24 · P2 step 5 · Session folders**
-- Each session's state, info file, exports and subagents live in one folder under `~/.local/share/milion-context/sessions/`.
-- Compression survives a proxy restart, resume and fork; `/compact` drops old blocks; a damaged state file stops only that session.
-- Real sessions showed that every `/compact` failed with an API error over mixed cache marks; fixed. Five new accepted differences.
-- Tests 156/156 plus 1 todo, kernel tests 1706/1706, typecheck and lint clean; the live compress test and a real `/compact` pass.
 
 ## Plans
 
@@ -133,77 +131,6 @@ billion-context's sessions, changing Claude Code's own `cleanupPeriodDays`.
 
 **Done when.** M2's acceptance criteria hold: success criteria 2, 4 and 5 in [vision.md](vision.md) pass as tests, and the user confirms the trial week. `/impl` leaves step 7
 open; M2 is not shipped before it.
-
-**Open questions.** None.
-
-### P4 — M3 Web UI
-
-**Goal.** A page served by the running proxy shows every session, what a session's context holds, the effective config and the logs. It can delete a session
-and edit settings.
-
-**Scope.** Milestone M3 in [roadmap.md](roadmap.md). Out of scope: editing or restoring blocks, cache charts, connecting or disconnecting projects, a restart
-button, access from other machines, languages other than English.
-
-**Decisions** (user, 2026-12-25)
-- **Where it is built.** The user's daily `mc` runs from the main checkout, so its code stays untouched until the user says those sessions are stopped. Instead of
-  `/impl`'s branch in this checkout: a second worktree `../milion-context-m3` on branch `hg/P4-web-ui`, with its own `npm ci`. Tests and live checks use a
-  temporary home and their own port, never port 17980 or the real data folder. The merge into `main` waits for the user's word; after it, `mc stop` and `mc start`.
-- **Opening:** `http://127.0.0.1:<port>/_mc/ui`. `mc ui` starts the proxy when needed and opens the browser. A running proxy too old to have the page gets
-  a message that names `mc stop` and `mc start`.
-- **Access:** no login. Everything under `/_mc/` needs our own `Host`. The page's files load only when the browser says the visit is direct or from the
-  page itself. Data calls also need the header `X-MC-Control`; calls that change something also need our own `Origin`. `/_mc/status` and `/_mc/stop` stay closed to browsers. Session
-  text is always shown as text, never as HTML, and a content security policy allows only the page's own files.
-- **Technology:** plain HTML, CSS and JavaScript in `src/ui/`; no framework, build step or new dependency. The JavaScript is type-checked through JSDoc. The proxy reads
-  these files once, at start. The page asks for new data every few seconds, and stops while its tab is hidden.
-- **Pages:** tabs **Sessions** (start page, filter by project), **Config** and **Logs**; a header with the proxy's state; light or dark following the system.
-- **Session list:** label, project, model, last use, size. Subagents are listed inside their parent session, each with its own detail page.
-- **Label:** the first 80 characters of the user's first message, without text Claude Code adds. A new optional `label` in `meta.json`, set by the next `main` request, kept after `/compact`,
-  gone with the session, never logged. A subagent's label comes from its task. No label: the page shows the ID.
-- **Session detail:** layout B of the prototype (branch `prototype/P4-session-detail`, `prototypes/session-detail.html`). From the top: the chart; the size bar by
-  kind; then the sent context in order with blocks in place, and beside it the selected entry, the subagents and the inactive blocks.
-- **Chart:** context size per request, like billion-context's "Context trajectory": the x axis is the request number, red lines are folds, and a click on one shows its block.
-  It uses the saved size samples (the last 1200 requests) and fold times. No cache-hit line.
-- **Blocks:** all of them, inactive ones marked: topic, summary, tokens before and after, time; originals on click.
-- **Sent context:** taken from the body that went upstream, a nudge included; every upstream round replaces it. `side_reply` and `compaction` requests do not. System prompt and tool definitions are two collapsed entries; an image is
-  a placeholder with its size. Sizes per entry are estimates and marked so. Only in memory, for the 20 most recently used sessions, a subagent counting as one; dropped when the session is deleted or
-  expires. After a restart the page lists the active blocks and says that the rest appears with the next request.
-- **Delete:** always confirmed, with a stronger warning when the session was used in the last hour; refused while a request of the session is running.
-- **Config:** global, and every project with a saved session or an `mc on` record. Each value with its source and the value it would inherit; a model
-  field for per-model values. Everything `mc config set` and `unset` can change is editable, except `port`: connected projects have the old one in their settings.
-  `upstreamProxy` carries a note that it needs a restart; its password never reaches the page, so the value is only replaced as a whole.
-- **Config conflicts:** a save names the version of the file the page showed; if the file changed since, it is refused and the new values are shown. A broken file shows its
-  error and cannot be edited. For a project without a file, the path is shown before it is created.
-- **Logs:** the 7 kept days, updating live, filtered by session and by problems. Conversation request lines get `session`, the first 8 characters of the ID, and link to the session.
-
-**Facts, 2026-12-25**
-- `state.json` holds summaries and the originals of folded messages, but no text of unfolded ones.
-- The proxy has one thread and session reads are synchronous today, so a page that reads many or large sessions could stall streaming replies.
-- `metadata` in `src/store.ts` accepts unknown fields, so the older `mc` can read a `meta.json` with a label; it drops the label when it saves.
-
-**Steps**
-1. **done 2026-12-25** The page's frame: static files, access rules, header with the proxy's state, tabs, `mc ui`; type check and lint for `src/ui/` · two-way · blocked by: none · verify:
-   `node --test tests/ui-access.test.ts` (own page allowed; foreign `Host`, `Origin` and `Sec-Fetch-Site`, and a missing header refused; `/_mc/stop` still closed to browsers; nothing forwarded)
-   and `node --test tests/ui.test.ts`, which drives the installed Chrome or Edge without a new dependency and skips when there is none
-   → page served at `/_mc/ui`, tests 306/308; open: `mc ui` with the real default browser
-2. **done 2026-12-25** Sessions: one reader shared with `mc sessions`, which yields between folders; the label; list, project filter, delete · one-way (`label` in `meta.json`) · blocked by: 1 · verify:
-   `node --test tests/session-commands.test.ts tests/sessions.test.ts tests/ui.test.ts`, with cases for a label after `/compact`, a delete during a request, and a trace search that includes the label
-   → list, filter and delete in the page, tests 319/321; open: one `mc status` test failed once under load
-3. **done 2026-12-25** Session detail from saved state: chart, blocks, originals, subagents · two-way · blocked by: 2 · verify: `node --test tests/ui-detail.test.ts tests/ui.test.ts`, with
-   cases for a merged block, a damaged session, summary text that contains HTML, and a reply that keeps streaming while a 50 MB session is opened
-   → chart, blocks, originals and subagents in the page, tests 334/336; open: not tried with a screen reader
-4. **done 2026-12-25** Sent context: captured in memory, shown in order with blocks in place, and the size bar · two-way · blocked by: 3 · verify: `node --test tests/ui-detail.test.ts tests/ui.test.ts`; the
-   entries match the body the fake model received, the 21st session drops the oldest, and nothing of it is written to disk
-   → sent context and size bar in the page, tests 347/349; open: none
-5. **done 2026-12-25** Config: view and edit · two-way · blocked by: 1 · verify: `node --test tests/config.test.ts tests/ui.test.ts`, with cases for a changed file, a broken file, a new project file, a model
-   value, and a proxy password that appears in no response
-   → view, save and reset per scope and model, tests 360/362; open: symbolic links not tested on Windows
-6. **done 2026-12-25** Logs: `session` in request lines, the log page with filters and links · two-way · blocked by: 2 · verify: `node --test tests/lifetime.test.ts tests/ui.test.ts`; no full session ID in any log line
-   → live log page with session and problem filters, tests 369/371; open: none
-7. **done 2026-12-25** Live acceptance: a real Claude Code session in a temporary home, watched in the page · two-way · blocked by: 1–6 · verify: `npm run test:live` with a new case in which each of the four views
-   shows that session's data while it runs, one setting is changed in the page and applies to the next request, and the session is then deleted from the overview
-   → all 5 live tests pass; open: the user's look at the page
-
-**Done when.** M3's acceptance criteria hold, `/build-gate` passes, and the user has looked at the page. P3 step 7, the trial week, goes on independently.
 
 **Open questions.** None.
 

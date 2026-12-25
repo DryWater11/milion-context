@@ -17,10 +17,10 @@ stay true, the bugs that must not come back, and the tests.
 
 ## The layers
 
-**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI's frame. The rest is **planned**; only its direction and seams are decided.
+**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI. The pi adapter (M4) is **planned**; only its direction and seams are decided.
 
 ```
-cli (mc)  ──► settings editor        web UI (M3) ──► admin API
+cli (mc)  ──► settings editor        web UI ──► /_mc/api/
    │                                                    │
    └────────────► proxy server ◄────────────────────────┘
                      │

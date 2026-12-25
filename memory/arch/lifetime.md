@@ -32,6 +32,8 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 - **Between two control calls the proxy can be replaced** by another `mc start`, so checking first and stopping second is not enough.
 - **The background proxy must not keep the caller's directory** as its working directory: Windows would lock it.
 - **An unasked `101` reply** ends a Node request without `response` or `error`; without a handler, `mc start` ended with no message.
+- **`mc start` closes the proxy's stderr** once it answers. The first later write there, a kernel warning through `console.warn`, ended the proxy with `EPIPE`
+  in the middle of all sessions. In the background, `console` now writes to the log, and errors of stderr itself are ignored.
 - **Dropping unknown warnings from the log** hid the reasons for real errors. They are kept, and only IDs, credentials and quoted content are removed.
 
 ## Tests

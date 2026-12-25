@@ -57,11 +57,11 @@ async function setup(t: TestContext, server?: http.Server, settings = {}) {
   const data = join(home, '.local', 'share', 'milion-context');
   t.signal.throwIfAborted();
   const proxy = `http://127.0.0.1:${await listen(trap)}`;
-  const browser = { BROWSER: join(home, 'missing-browser'), NODE_OPTIONS: process.env.NODE_OPTIONS };
+  const env = { BROWSER: join(home, 'missing-browser'), NODE_OPTIONS: process.env.NODE_OPTIONS };
   async function run(...args: string[]) {
     t.signal.throwIfAborted();
     const child = spawn(process.execPath, [cli, ...args], { cwd: args[0] === 'start' ? cwd : home,
-      env: { ...process.env, ...browser, USERPROFILE: home, HOME: home, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: proxy, http_proxy: proxy,
+      env: { ...process.env, ...env, USERPROFILE: home, HOME: home, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: proxy, http_proxy: proxy,
         NO_PROXY: '', no_proxy: '' } });
     let out = '', err = '';
     child.stdout.setEncoding('utf8').on('data', (text: string) => { out += text; });
@@ -81,8 +81,8 @@ async function setup(t: TestContext, server?: http.Server, settings = {}) {
         renameSync(file, new URL('./opened', import.meta.url));
         process.exit();
       }`);
-    browser.BROWSER = process.execPath;
-    browser.NODE_OPTIONS = `--import=${pathToFileURL(recorder).href}`;
+    env.BROWSER = process.execPath;
+    env.NODE_OPTIONS = `--import=${pathToFileURL(recorder).href}`;
     return async () => {
       // The detached browser can start after the CLI exits.
       for (let i = 0; i < 100 && !existsSync(opened); i++) await wait(30);
@@ -90,7 +90,7 @@ async function setup(t: TestContext, server?: http.Server, settings = {}) {
       return JSON.parse(readFileSync(opened, 'utf8')) as { cwd: string; args: string[] };
     };
   }
-  return { cwd, home, port, data, run, recordBrowser };
+  return { cwd, home, port, data, run, env, recordBrowser };
 }
 
 const silent = { code: 0, out: '', err: '' };
@@ -127,6 +127,39 @@ describe('proxy lifetime', { concurrency: true, timeout: 20000 }, () => {
       const launch = await recorded();
       assert.ok(launch);
       assert.deepEqual(launch.args, [join(launch.cwd, url)]);
+      assert.equal((await status(port))?.pid, first.pid);
+    } finally { await stopIfRunning(port); }
+  });
+
+  test('output after mc start has returned goes to the log and does not end the proxy', async t => {
+    const { port, run, home, data, env } = await setup(t);
+    const preload = join(home, 'preload.mjs'), trigger = join(home, 'trigger');
+    writeFileSync(preload, `
+      import { existsSync } from 'node:fs';
+      if (process.argv.includes('serve')) {
+        const timer = setInterval(() => {
+          if (!existsSync(${JSON.stringify(trigger)})) return;
+          clearInterval(timer);
+          process.stderr.write('raw output\\n');
+          process.emitWarning('runtime warning');
+          console.warn('[acp-kernel] %s', 'late warning');
+          setTimeout(() => console.error('last output'), 100);
+        }, 20);
+      }`);
+    env.NODE_OPTIONS = `--import=${pathToFileURL(preload).href}`;
+    try {
+      assert.deepEqual(await run('start'), silent);
+      const first = await status(port);
+      assert.ok(first);
+      writeFileSync(trigger, '');
+      const read = () => {
+        try { return readdirSync(join(data, 'logs')).map(name => readFileSync(join(data, 'logs', name), 'utf8')).join(''); } catch { return ''; }
+      };
+      const deadline = performance.now() + 5000;
+      while (!/last output|Uncaught/.test(read()) && performance.now() < deadline) await wait(20);
+      assert.doesNotMatch(read(), /Uncaught/);
+      assert.match(read(), /"warning":"\[acp-kernel\] late warning"/);
+      assert.match(read(), /"warning":"last output"/);
       assert.equal((await status(port))?.pid, first.pid);
     } finally { await stopIfRunning(port); }
   });

@@ -25,7 +25,7 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 - **Sent context.** `src/engine/sent.ts` keeps the last body sent of the 20 most recently used sessions (an agent counts as one), in memory only. Every round replaces it, except those of `side_reply` and `compaction`. `GET …/sent/context` lists its entries, `…/sent/context/<index>?version=` gives one entry's text, or `gone` for an
   older version. Entries are made on the first read, in slices of 3 ms.
 - **Config.** `GET /_mc/api/config?scope=&model=` gives a scope's settings with source and inherited value; `POST` saves or resets one. Scopes are the global file, the connected projects and those of saved sessions, named by a hash: the page never sends a path. A save names the `version` it saw: 409 with the current
-  values if the file changed, 422 for a bad value, 503 with the scopes if this one could not be looked up or read in time; the page then keeps what it shows.
+  values if the file changed, 422 for a bad value, 503 with the scopes if this one could not be looked up or read in time; the page then keeps what it shows. `port` is not editable there, because connected projects have the old one in their settings.
 - **Logs.** `GET /_mc/api/logs?session=&problems=&before=&after=` gives 100 lines, newest first, out of all kept days. A cursor is `<date>:<byte offset>`; files are read backwards in chunks. The filters run on the server. A session prefix links to its page only if exactly one saved session begins with it.
 - `mc ui` starts the proxy if needed, prints the address and opens the browser (`BROWSER`, or the system's own). A proxy too old to have the page (no `ui` in `/_mc/status`) gets a message instead.
 
@@ -41,7 +41,6 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 - **A tab hidden and shown during a request** lost its refresh, because the pending request counted as one.
 - **A detached browser must not keep the caller's directory** as its working directory: Windows would lock it.
 - **Project roots are looked up without blocking.** A path on a disconnected share would stall every streamed reply. At most two lookups run at once, shared by all readers; a list waits 500 ms, then shows the folder's name.
-- **Code that runs in the proxy must not write to the console**: `mc start` has closed its stderr. Use `warn`.
 - **State files are read in a worker thread, one at a time.** Parsing a 50 MB session in the proxy's thread would stall replies, and several at once could exhaust its memory. Even one block's originals load the whole state.
 - **A merged block has no originals of its own**: `capture` sees only what was still visible at the fold. `savedDetail` collects them from the child blocks. A fixture with an invented archive hid this, so test merges through the engine.
 - **A block summary cannot be recognised by its text.** `render` in `src/engine/host.ts` notes which sent part belongs to which block. That code prepares what the model receives: after a change there, compare the bodies with the version before.

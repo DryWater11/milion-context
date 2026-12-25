@@ -7,6 +7,22 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-25 · Fix · Background proxy survives a closed stderr
+
+- **Summary:** The background proxy no longer ends when something writes to its stderr after `mc start` has returned.
+- **Changes:** `src/cli.ts`, `tests/lifetime.test.ts`; [lifetime.md](../arch/lifetime.md). Built on `fix/background-stderr` and merged together with P4.
+- **Decisions:** in the background, all `console` output goes to the daily log, and errors of stderr itself are ignored. The kernel stays unchanged.
+- **Results:** cause: `mc start` closes the proxy's stderr, and a kernel warning then ended the proxy with `EPIPE` in the middle of all sessions (2026-12-25, 16:59). A test writes after `mc start` has returned and finds the text in the log and the same proxy running. After the merge: typecheck 0 errors; lint 0 findings; tests 370/372, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** the fix had no separate review.
+
+## 2026-12-25 · P4 · Web UI, M3 complete
+
+- **Summary:** The proxy serves a local page (`mc ui`) with four views: sessions, session detail, config and logs. A session can be deleted there and settings changed.
+- **Changes:** see the entries of steps 1 to 7 below; design in [web-ui.md](../arch/web-ui.md).
+- **Decisions:** plain HTML, CSS and JavaScript without a build step or a new dependency; no login, but strict checks of who asks; what a model received is kept in memory only.
+- **Results:** M3's acceptance criteria hold: a live test follows a real Claude Code session in all four views, changes a setting that applies to its next request, and deletes the session. All 5 live tests passed before the merge with the crash fix. The user looked at the page and approved it. After the merge: typecheck 0 errors; lint 0 findings; tests 370/372, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** `mc sessions` can fail with an error if a session is deleted while it lists. Not tried: a screen reader, writing config through symbolic links on Windows.
+
 ## 2026-12-25 · P4 step 7 · Live acceptance
 
 - **Summary:** A real Claude Code session is followed in all four views while it runs, a setting changed in the page applies to its next request, and the session is deleted in the page.

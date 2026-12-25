@@ -29,8 +29,8 @@ logic; a page or component → UI) and state the assumption at the top of the pr
 
 ## In milion-context
 
-- **UI stack:** not chosen yet; roadmap M3 (web UI) settles it. Until then a UI prototype is one self-contained HTML file with sample data.
-- **Start a UI prototype with:** opening `prototypes/<name>.html?variant=A` in a browser. Update both lines when M3 picks a stack.
+- **UI stack:** plain HTML, CSS and JavaScript in `src/ui/`, no framework or build step (`memory/arch/web-ui.md`). A UI prototype is one self-contained HTML file with sample data.
+- **Start a UI prototype with:** opening `prototypes/<name>.html?variant=A` in a browser.
 - **Protocol questions** (does Claude Code accept a proxy that does X?) are neither branch: write a small script in
   `prototypes/`, run a throwaway Claude Code session against it on a spare port, and record what was seen. Never point
   the user's real settings at it.
