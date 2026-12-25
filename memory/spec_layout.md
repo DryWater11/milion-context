@@ -36,10 +36,11 @@ renamed.
 | `src/engine/detail.ts` | Samples, folds, blocks and originals out of a saved state | `savedDetail` | [web-ui.md](arch/web-ui.md) |
 | `src/engine/sent.ts` | The last body sent per session, in memory | `sentContexts` | [web-ui.md](arch/web-ui.md) |
 | `src/ui/config.js` | The config view: scopes, model rules, save and reset | `config` | [web-ui.md](arch/web-ui.md) |
+| `src/ui/logs.js` | The log view: filters, live lines, older pages | `logs` | [web-ui.md](arch/web-ui.md) |
 | `src/ui/detail.js` | The session page | `detail` | [web-ui.md](arch/web-ui.md) |
 | `src/ui/chart.js`, `src/ui/chart.css` | The context size chart | `chart` | [web-ui.md](arch/web-ui.md) |
 | `src/ui/app.js` | Tabs, the proxy's state, refreshing, the Sessions view | `poll` | [web-ui.md](arch/web-ui.md) |
-| `src/logs.ts` | The background proxy's daily log files | `createLogs` | [lifetime.md](arch/lifetime.md) |
+| `src/logs.ts` | The background proxy's daily log files: writing, and reading for the page | `createLogs`, `readLogs` | [lifetime.md](arch/lifetime.md) |
 | `src/upstream.ts` | The upstream client, the only module with outbound connections | `createUpstream` | [forwarding.md](arch/forwarding.md) |
 
 ## `scripts/`

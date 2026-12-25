@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { connectedProjects } from './connect.ts';
 import { object } from './config.ts';
+import { readLogs } from './logs.ts';
 import { hash } from './store.ts';
-import { configProjects, deleteSession, readSessions, refusals } from './sessions.ts';
+import { configProjects, deleteSession, readSessions, refusals, sessionIds } from './sessions.ts';
 import type { sentContexts } from './engine/sent.ts';
 import { detail, type Config } from './detail.ts';
 import manifest from '../package.json' with { type: 'json' };
@@ -31,7 +32,7 @@ export function loadPage() {
   const files = new Map<string, { type: string; body: Buffer }>();
   for (const [name, type] of Object.entries({
     'index.html': 'text/html', 'style.css': 'text/css', 'app.js': 'text/javascript', 'icon.svg': 'image/svg+xml',
-    'chart.js': 'text/javascript', 'chart.css': 'text/css', 'detail.js': 'text/javascript', 'config.js': 'text/javascript',
+    'chart.js': 'text/javascript', 'chart.css': 'text/css', 'detail.js': 'text/javascript', 'config.js': 'text/javascript', 'logs.js': 'text/javascript',
   })) {
     const path = name === 'index.html' ? '/_mc/ui' : `/_mc/ui/${name}`;
     files.set(path, { type, body: readFileSync(new URL(`./ui/${name}`, import.meta.url)) });
@@ -110,6 +111,13 @@ export function control(req: IncomingMessage, res: ServerResponse, inFlight: num
         const { status, body } = await settings(cwd, model, change);
         reply(status, { scopes, incomplete, ...body });
       })().catch(() => reply(500));
+      return;
+    }
+    if (sessions && method === 'GET' && /^\/_mc\/api\/logs(?:\?|$)/.test(url)) {
+      const query = new URLSearchParams(url.split('?')[1]);
+      void readLogs(sessions.root, query, () => res.destroyed).then(page => {
+        if (!res.destroyed) reply(200, { ...page, ids: sessionIds(sessions.root), foreground: process.env.MC_BACKGROUND !== '1' });
+      }).catch(() => reply(500));
       return;
     }
     if (sessions && method === 'GET' && url === '/_mc/api/sessions') {

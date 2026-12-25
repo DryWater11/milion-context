@@ -7,6 +7,15 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-25 · P4 step 6 · Logs
+
+- **Summary:** The page shows the background proxy's log, newest first and live, for one session or only the problems, with links to the sessions.
+- **Changes:** new `src/ui/logs.js`; `src/logs.ts` (`readLogs`; a record after a cut-off line starts on a new line), `src/proxy.ts` (`session` in request lines), `src/control.ts`, `src/sessions.ts` (`sessionIds`), `src/ui/app.js`, `src/ui/detail.js`, `src/ui/index.html`, `src/ui/style.css`, `tests/lifetime.test.ts`,
+  `tests/ui.test.ts`; [web-ui.md](../arch/web-ui.md), [lifetime.md](../arch/lifetime.md). Built by pi.
+- **Decisions:** `session` is the first 8 characters of a valid session ID, the same rule as for warnings. A client that went away is not a problem. A refresh fetches at most 5 pages; beyond that, or after 1,000 live lines, the page starts again from the newest or, if the user is reading, offers it.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 369/371, 0 failures, 2 skipped; kernel tests 1706/1706. Three review rounds; the two small findings of the last were fixed and checked without a fourth. With 90 MB of invented logs the newest page takes 18 ms and a full search 0.3 s; the proxy was never blocked for more than 7.3 ms. Looked at in light, dark and at 400 px.
+- **Issues and follow-ups:** each refresh lists the session folders synchronously, about 9 ms for 1,000 sessions. The live tests were not run in this step.
+
 ## 2026-12-25 · P4 step 5 · Config
 
 - **Summary:** The page shows every setting with its source and changes it for all projects, one project or one model.

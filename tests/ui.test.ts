@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { createConfig } from '../src/config.ts';
 import { createEngine } from '../src/engine/host.ts';
 import { snapshot } from '../src/engine/session.ts';
+import { createLogs } from '../src/logs.ts';
 import { createProxy } from '../src/proxy.ts';
 import { openStore, projectName } from '../src/store.ts';
 import { createUpstream } from '../src/upstream.ts';
@@ -41,6 +42,7 @@ test('the proxy page shows live status and keeps the selected tab in browser his
     const hash = `#${name.toLowerCase()}`;
     await tab.evaluate(`document.querySelector('nav a[href="${hash}"]').click()`);
     await tab.wait(`location.hash === '${hash}' && ${heading} === '${name}'`);
+    if (name === 'Logs') await tab.wait(`document.querySelector('main').innerText.includes('No logs yet')`);
     if (name === 'Config') await tab.wait(`document.querySelector('input[name=port]')?.disabled`);
   }
   await tab.wait(loaded);
@@ -102,6 +104,151 @@ test('the proxy page shows live status and keeps the selected tab in browser his
   const before = await tab.evaluate('sessionCalls');
   await advance();
   assert.equal(await tab.evaluate('sessionCalls'), before);
+}));
+
+test('Logs page keeps the reading position, filters in the address and links only unique sessions', t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  const { data } = mergedSession(root);
+  const logs = createLogs(join(root, 'logs'));
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  const url = await listen(server);
+  const request = { time: '', method: 'POST', path: '/v1/messages', requestClass: 'main', session: 'review', status: 200,
+    durationMs: 37, bytesIn: 20, bytesOut: 30, outcome: 'complete' as const, rounds: 2, blocks: 1 };
+  logs.complete({ ...request, status: 429 });
+  for (let i = 0; i < 100; i++) logs.complete(request);
+  logs.warn('<img src=x>');
+  await tab.open(new URL('/_mc/ui#logs', url).href);
+  const rows = `document.querySelectorAll('tbody tr')`;
+  const main = `document.querySelector('main').innerText`;
+  await tab.wait(`${rows}.length === 100 && ${main}.includes('<img src=x>')`);
+  assert.equal(await tab.evaluate(`!!document.querySelector('main img')`), false);
+  await tab.evaluate(`document.querySelector('table').parentElement.scrollTop = 600; window.anchor = ${rows}[12]`);
+  const y = await tab.evaluate('anchor.getBoundingClientRect().top');
+  logs.warn('Newest');
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 3500 });
+  await tab.wait(`${rows}[0].innerText.includes('Newest')`);
+  assert.ok(Math.abs(Number(await tab.evaluate('anchor.getBoundingClientRect().top')) - Number(y)) < 1);
+  await tab.evaluate(`[...document.querySelectorAll('button')].find(b => b.innerText === 'Load older').click()`);
+  await tab.wait(`${rows}.length === 103 && ${main}.includes('429')`);
+  await tab.evaluate(`document.querySelector('tbody a').click()`);
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 50 });
+  await tab.wait(`${main}.includes('Review changes')`);
+  await tab.evaluate(`document.querySelector('article a[href^="#logs"]').click()`);
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 50 });
+  await tab.wait(`location.hash === '#logs?session=review' && ${rows}.length === 100`);
+  await tab.evaluate(`document.querySelector('input[type=checkbox]').click()`);
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 50 });
+  await tab.wait(`location.hash.includes('problems') && ${rows}.length === 1 && ${main}.includes('429') && ${main}.includes('Problem')`);
+  openStore('review-too', undefined, { model: 'test', messages: [] }, () => {}, root).save(data);
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 3500 });
+  await tab.wait(`${main}.includes('review') && !document.querySelector('tbody a')`);
+}));
+
+test('Logs explains foreground misses and pauses a backlog without skipping lines', t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  const logs = createLogs(join(root, 'logs'));
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  for (let i = 0; i < 50; i++) logs.warn(`Original ${i}`);
+  await tab.open(new URL('/_mc/ui#logs?session=missing', await listen(server)).href);
+  const main = `document.querySelector('main').innerText`;
+  await tab.wait(`${main}.includes('No matching log lines.') && ${main}.includes('instead of saving them')`);
+  await tab.evaluate(`location.hash = '#logs'`);
+  await tab.wait(`${main}.includes('Original 49')`);
+  await tab.evaluate(`
+    window.box = document.querySelector('table').parentElement;
+    box.scrollTop = 400;
+    window.original = box.innerText;
+    window.reads = 0;
+    const fetchLogs = window.fetch;
+    window.fetch = (...args) => {
+      if (args[0].startsWith('/_mc/api/logs')) window.reads++;
+      return fetchLogs(...args);
+    };
+  `);
+  for (let i = 0; i < 501; i++) logs.warn(`Arrival ${i}`);
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 3500 });
+  await tab.wait(`${main}.includes('Show newest')`);
+  assert.equal(await tab.evaluate('reads'), 5);
+  assert.equal(await tab.evaluate('box.innerText === original && box.scrollTop === 400'), true);
+  const start = Number(await tab.evaluate('performance.now()'));
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 7000 });
+  await tab.wait(`performance.now() >= ${start + 6999}`);
+  assert.equal(await tab.evaluate('reads'), 5);
+  await tab.evaluate(`[...document.querySelectorAll('button')].find(b => b.innerText === 'Show newest').click()`);
+  await tab.wait(`box.innerText.includes('Arrival 500') && !${main}.includes('Show newest')`);
+  assert.equal(await tab.evaluate('reads'), 6);
+  assert.equal(await tab.evaluate(`box.scrollTop === 0 && box.querySelectorAll('tbody tr').length === 100 && !box.innerText.includes('Original')`), true);
+  logs.warn('Resumed');
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 3500 });
+  await tab.wait(`box.innerText.includes('Resumed')`);
+}));
+
+for (const position of ['top', 'scrolled', 'focused']) test(`Logs bounds live rows when ${position}`, t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  mergedSession(root);
+  const logs = createLogs(join(root, 'logs'));
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  for (let i = 0; i < 110; i++) logs.warn(`Original ${i}`);
+  await tab.open(new URL('/_mc/ui#logs', await listen(server)).href);
+  const rows = `document.querySelectorAll('tbody tr')`;
+  await tab.wait(`${rows}.length === 100`);
+  await tab.evaluate(`[...document.querySelectorAll('button')].find(b => b.innerText === 'Load older').click()`);
+  await tab.wait(`${rows}.length === 110`);
+  for (const count of [610, 1110]) {
+    for (let i = 0; i < 499; i++) logs.warn(`Live ${i}`);
+    logs.complete({ time: '', method: 'POST', path: '/v1/messages', requestClass: 'main', session: 'review', status: 200,
+      durationMs: 37, bytesIn: 20, bytesOut: 30, outcome: 'complete' });
+    await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 3500 });
+    await tab.wait(`${rows}.length === ${count}`);
+  }
+  await tab.evaluate(`window.box = document.querySelector('table').parentElement`);
+  if (position === 'scrolled') await tab.evaluate('box.scrollTop = 400');
+  if (position === 'focused') await tab.evaluate(`window.link = box.querySelector('a'); link.focus({preventScroll: true})`);
+  logs.warn('Over limit');
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 3500 });
+  if (position === 'top') {
+    await tab.wait(`${rows}.length === 100 && ${rows}[0].innerText.includes('Over limit')`);
+    assert.equal(await tab.evaluate(`document.querySelector('main').innerText.includes('Load older')`), true);
+  } else {
+    await tab.wait(`document.querySelector('main').innerText.includes('Show newest')`);
+    assert.equal(await tab.evaluate(`${rows}.length`), 1110);
+    assert.equal(await tab.evaluate(position === 'focused' ? 'document.activeElement === link && box.scrollTop === 0' : 'box.scrollTop === 400'), true);
+  }
+}));
+
+test('a hidden Logs tab stops between pages and restarts from the same line', t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  const logs = createLogs(join(root, 'logs'));
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  logs.warn('Original');
+  await tab.open(new URL('/_mc/ui#logs', await listen(server)).href);
+  await tab.wait(`document.querySelector('tbody')?.innerText.includes('Original')`);
+  await tab.evaluate(`
+    window.reads = [];
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      if (args[0].startsWith('/_mc/api/logs') && reads.push(args[0]) === 1) {
+        const data = await response.json();
+        response.json = () => new Promise(resolve => { window.release = () => resolve(data); });
+      }
+      return response;
+    };
+  `);
+  for (let i = 0; i < 101; i++) logs.warn(`Live ${i}`);
+  await tab.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 3500 });
+  await tab.wait('!!window.release');
+  await tab.send('Target.createTarget', { url: 'about:blank' });
+  await tab.wait('document.hidden');
+  await tab.evaluate('release()');
+  assert.equal(await tab.evaluate(`document.querySelectorAll('tbody tr').length`), 1);
+  await tab.send('Page.bringToFront');
+  await tab.wait(`document.querySelectorAll('tbody tr').length === 102`);
+  assert.equal(await tab.evaluate('reads.length === 3 && reads[0] === reads[1]'), true);
 }));
 
 test('Config can leave an unavailable project for Global and keeps the exact selected model key', t => withBrowser(t, async tab => {

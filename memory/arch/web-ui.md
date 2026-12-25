@@ -26,6 +26,7 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
   older version. Entries are made on the first read, in slices of 3 ms.
 - **Config.** `GET /_mc/api/config?scope=&model=` gives a scope's settings with source and inherited value; `POST` saves or resets one. Scopes are the global file, the connected projects and those of saved sessions, named by a hash: the page never sends a path. A save names the `version` it saw: 409 with the current
   values if the file changed, 422 for a bad value, 503 with the scopes if this one could not be looked up or read in time; the page then keeps what it shows.
+- **Logs.** `GET /_mc/api/logs?session=&problems=&before=&after=` gives 100 lines, newest first, out of all kept days. A cursor is `<date>:<byte offset>`; files are read backwards in chunks. The filters run on the server. A session prefix links to its page only if exactly one saved session begins with it.
 - `mc ui` starts the proxy if needed, prints the address and opens the browser (`BROWSER`, or the system's own). A proxy too old to have the page (no `ui` in `/_mc/status`) gets a message instead.
 
 ## Invariants

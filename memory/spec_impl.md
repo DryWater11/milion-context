@@ -197,7 +197,8 @@ button, access from other machines, languages other than English.
 5. **done 2026-12-25** Config: view and edit · two-way · blocked by: 1 · verify: `node --test tests/config.test.ts tests/ui.test.ts`, with cases for a changed file, a broken file, a new project file, a model
    value, and a proxy password that appears in no response
    → view, save and reset per scope and model, tests 360/362; open: symbolic links not tested on Windows
-6. Logs: `session` in request lines, the log page with filters and links · two-way · blocked by: 2 · verify: `node --test tests/lifetime.test.ts tests/ui.test.ts`; no full session ID in any log line
+6. **done 2026-12-25** Logs: `session` in request lines, the log page with filters and links · two-way · blocked by: 2 · verify: `node --test tests/lifetime.test.ts tests/ui.test.ts`; no full session ID in any log line
+   → live log page with session and problem filters, tests 369/371; open: none
 7. Live acceptance: a real Claude Code session in a temporary home, watched in the page · two-way · blocked by: 1–6 · verify: `npm run test:live` with a new case in which each of the four views
    shows that session's data while it runs, one setting is changed in the page and applies to the next request, and the session is then deleted from the overview
 

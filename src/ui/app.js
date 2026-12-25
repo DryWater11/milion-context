@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { detail } from './detail.js';
+import { logs } from './logs.js';
 
 const tabs = [...document.querySelectorAll('nav a')];
 
@@ -19,13 +20,11 @@ function route() {
   const heading = document.querySelector('h1');
   if (heading && active) heading.textContent = active.textContent;
   const section = document.querySelector('section');
-  const placeholder = document.querySelector('main > p');
-  if (!section || !(placeholder instanceof HTMLElement)) return;
+  if (!section) return;
   closePage?.();
   closePage = undefined;
   const match = /^#sessions\/([\w-]{1,128})(?:\/([\w-]{1,128}))?$/.exec(page ?? '');
   section.hidden = active !== tabs[0] || !!match;
-  placeholder.hidden = active === tabs[0] || page === '#config';
   if (heading) heading.hidden = !!match;
   if (match) {
     /** @type {unknown} */
@@ -33,6 +32,8 @@ function route() {
     if (typeof saved === 'string' && saved.startsWith('#sessions?')) back = saved;
     history.replaceState(back, '');
     closePage = detail(section, match[1] ?? '', match[2], back);
+  } else if (page === '#logs') {
+    closePage = logs(section, new URLSearchParams(query));
   } else if (page === '#config') {
     closePage = config(section, new URLSearchParams(query).get('scope') || 'global');
   }

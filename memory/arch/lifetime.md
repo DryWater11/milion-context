@@ -24,6 +24,7 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
   page cannot call them. The page and its data have their own rules: [web-ui.md](web-ui.md).
 - A session or agent ID is in a log only as its first 8 characters. No request content, credentials or quoted JSON.
 - A log that cannot be written never breaks a request.
+- The first record a process adds to an existing file starts on a new line: a crash can leave the last one cut off. Readers skip lines that are not valid JSON.
 
 ## Traps
 

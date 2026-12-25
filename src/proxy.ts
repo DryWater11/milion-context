@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { control, loadPage, reserved } from './control.ts';
 import { route, uncompressible } from './claude-code.ts';
-import { dataRoot, openStore, requestDirectory } from './store.ts';
+import { dataRoot, openStore, requestDirectory, safe } from './store.ts';
 import { sentContexts } from './engine/sent.ts';
 import { scheduleExpiry } from './sessions.ts';
 import { defaults, type Settings } from './settings.ts';
@@ -14,6 +14,7 @@ export interface Completion {
   method: string;
   path: string;
   requestClass: string | null;
+  session?: string;
   status: number | null;
   durationMs: number;
   bytesIn: number;
@@ -121,6 +122,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       if (completed) return;
       completed = true;
       inFlight--;
+      const session = sessions.get(req);
       sessions.delete(req);
       release?.();
       if (req.readableEnded) req.socket.off('close', disconnect);
@@ -130,6 +132,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
         requestClass: typeof requestClass === 'string' ? requestClass : null,
         status: res.headersSent ? res.statusCode : null, durationMs: performance.now() - start,
         bytesIn, bytesOut, outcome: failed ? 'upstream-error' : stopped ? 'stopped' : res.writableFinished ? 'complete' : 'client-abort',
+        ...(session && safe(session) ? { session: session.slice(0, 8) } : {}),
         ...engaged,
       });
     }

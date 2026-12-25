@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { describe, test, type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { control } from '../src/control.ts';
 import { status, stop } from '../src/lifetime.ts';
-import { createLogs } from '../src/logs.ts';
+import { createLogs, readLogs } from '../src/logs.ts';
 import { createProxy } from '../src/proxy.ts';
 import { createUpstream } from '../src/upstream.ts';
 import { tempRoot } from './temp.ts';
@@ -321,6 +322,8 @@ describe('proxy lifetime', { concurrency: true, timeout: 20000 }, () => {
       assert.match(text, /session_[\\/]+agents[\\/]+agent-id/);
       assert.match(text, /Unreadable state\.json/);
       assert.match(text, /"status":409/);
+      assert.match(text, /"session":"session_"/);
+      assert.match(text, /"outcome":"stopped"/);
       assert.equal(text.trim().split('\n').length, 2);
     } finally { await stopIfRunning(port); }
   });
@@ -361,6 +364,92 @@ test('control requests require local headers and no alias is forwarded or logged
     '/foo/../_mc', '/foo/%2e%2e/%5Fmc%2fstop', 'http://example.org/_mc/status', '/%255fmc/status', '/_mc/../other']
     .map(path => check(path, 404)));
   assert.deepEqual(seen, []);
+});
+
+test('compressed and failed requests log only the session prefix, never the agent', async t => {
+  const root = tempRoot(t);
+  let round = 0;
+  const model = http.createServer((req, res) => {
+    req.resume();
+    if (++round > 2) return req.socket.destroy();
+    res.end(JSON.stringify(round === 1 ? { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'tool1', name: 'compress',
+      input: { content: 'm00002–m00003 Earlier work\nThe user asked about the old work and the assistant finished it.' } }] }
+      : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done' }] }));
+  });
+  t.after(() => { model.close(); model.closeAllConnections(); });
+  const upstream = createUpstream(new URL(`http://127.0.0.1:${await listen(model)}`));
+  const dir = join(root, 'logs');
+  const logs = createLogs(dir);
+  const server = createProxy(upstream, logs.complete, logs.warn, root);
+  t.after(() => server.shutdown());
+  const url = `http://127.0.0.1:${await listen(server)}/v1/messages`;
+  const body = JSON.stringify({ model: 'test', system: `Working directory: ${root}`, messages: Array.from({ length: 9 }, (_, i) =>
+    ({ role: i % 2 ? 'assistant' : 'user', content: `${i} ` + 'old words '.repeat(3000) })) });
+  for (const [id, status] of [['abcdefgh_private', 200], ['abcdefgh_private', 502], ['invalid/private', 409]] as const) {
+    const reply = await fetch(url, { method: 'POST', body, headers: { 'x-claude-code-session-id': id,
+      'x-claude-code-agent-id': 'agent-id_private', 'x-claude-code-request-class': 'subagent' } });
+    await reply.text();
+    assert.equal(reply.status, status);
+  }
+  const text = readdirSync(dir).map(file => readFileSync(join(dir, file), 'utf8')).join('');
+  assert.doesNotMatch(text, /private|agent-id|old words/);
+  const lines = text.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
+  assert.deepEqual(lines.filter(l => l.outcome).map(l => [l.session, l.outcome]),
+    [['abcdefgh', 'complete'], ['abcdefgh', 'upstream-error'], [undefined, 'stopped']]);
+  assert.equal(lines.find(l => l.outcome === 'complete')?.blocks, 1);
+  assert.ok(lines.every(l => l.outcome || !('session' in l)));
+});
+
+test('a same-day restart separates the first new record from a cut-off line', async t => {
+  const root = tempRoot(t), dir = join(root, 'logs');
+  const today = new Date();
+  createLogs(dir, () => today).warn('before');
+  appendFileSync(join(dir, readdirSync(dir)[0]!), '{"time":"unfinished');
+  const restarted = createLogs(dir, () => today);
+  restarted.warn('after');
+  restarted.warn('next');
+  const { rows } = await readLogs(root, new URLSearchParams(), () => false);
+  assert.deepEqual(rows.map(row => row.warning), ['next', 'after', 'before']);
+});
+
+test('log cursors cross midnight and skip damaged lines, and filters search beyond the first page', async t => {
+  const root = tempRoot(t), dir = join(root, 'logs');
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  const url = `http://127.0.0.1:${await listen(server)}/_mc/api/logs?`;
+  async function page(query = '') {
+    const req = http.get(url + query, { headers: { ...headers, 'sec-fetch-site': 'same-origin' } });
+    const [res] = await once(req, 'response') as [http.IncomingMessage];
+    assert.equal(res.statusCode, 200);
+    return JSON.parse(await text(res)) as { head: string; older: string; rows: { warning?: string; status?: number }[] };
+  }
+  const now = new Date();
+  now.setDate(now.getDate() - 1);
+  const logs = createLogs(dir, () => now);
+  const request = { time: '', method: 'POST', path: '/v1/messages', requestClass: 'main', status: 200,
+    durationMs: 10, bytesIn: 20, bytesOut: 30, outcome: 'complete' as const, session: 'yesterday'.slice(0, 8) };
+  logs.complete({ ...request, status: 400 });
+  logs.complete({ ...request, outcome: 'client-abort' });
+  logs.complete({ ...request, outcome: 'upstream-error', status: null });
+  logs.complete({ ...request, outcome: 'stopped', status: 409 });
+  logs.warn('Uncaught exception: crash');
+  const file = join(dir, readdirSync(dir)[0]!);
+  appendFileSync(file, '{"time":');
+  writeFileSync(join(dir, 'notes.log'), readFileSync(file));
+  now.setDate(now.getDate() + 1);
+  for (let i = 0; i < 105; i++) logs.warn(`${i} ${'界'.repeat(300)}`);
+  const first = await page();
+  assert.equal(first.rows.length, 100);
+  logs.warn('just arrived');
+  const next = await page(`before=${first.older}`);
+  assert.equal(next.older, '');
+  assert.equal(next.rows.length, 10);
+  assert.deepEqual([...first.rows, ...next.rows].slice(0, 105).map(l => l.warning),
+    Array.from({ length: 105 }, (_, i) => `${104 - i} ${'界'.repeat(300)}`));
+  assert.deepEqual((await page(`after=${first.head}`)).rows.map(l => l.warning), ['just arrived']);
+  assert.deepEqual((await page('session=yesterda&problems=1')).rows.map(l => l.status), [409, null, 400]);
+  assert.equal((await page('session=yesterda')).rows.length, 4);
+  assert.equal((await page(`before=${first.older}&problems=1`)).rows.length, 9);
 });
 
 test('warnings retain diagnostics but shorten repeated IDs, redact credentials and bound the line', t => {

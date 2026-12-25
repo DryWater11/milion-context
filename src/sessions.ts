@@ -114,6 +114,10 @@ function lastUse(folder: string) {
   return step.value.last;
 }
 
+export function sessionIds(root: string) {
+  return [...folders(root, () => {})].map(folder => basename(folder));
+}
+
 function inventory(root: string, warn?: Warn) {
   const entries = [...folders(root, warn)].map(folder => ({ folder, id: basename(folder) }));
   entries.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

@@ -75,7 +75,9 @@ export function detail(section, id, agent, back) {
   old.append(toggle, inactive);
   side.append(selected, pending, agents, old);
   columns.append(list, side);
-  page.append(link, remove, title, meta, loading, notice, plot, sizes, columns);
+  const logs = element('a', 'View logs');
+  logs.href = `#logs?session=${id.slice(0, 8)}`;
+  page.append(link, ' · ', logs, remove, title, meta, loading, notice, plot, sizes, columns);
   section.after(page);
   window.scrollTo(0, 0);
   const update = chart(plot, pickBlock);
