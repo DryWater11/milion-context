@@ -42,6 +42,10 @@ _Avoid_: receipt, notice
 A tool result stored beside its **session** and replaced in requests by an excerpt.
 _Avoid_: CCR, spill
 
+**Sent context**:
+The messages of a **session**'s latest request as they went upstream, after folding.
+_Avoid_: view, current context, prompt
+
 ## Requests and settings
 
 **Project**:
