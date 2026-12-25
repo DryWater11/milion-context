@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { deleteSession, readSessions, refusals } from './sessions.ts';
 import manifest from '../package.json' with { type: 'json' };
 
 // Reserve aliases too, but only dispatch the literal endpoints. Never normalize forwarded URLs.
@@ -33,7 +34,7 @@ export function loadPage() {
 }
 
 export function control(req: IncomingMessage, res: ServerResponse, inFlight: number, stop: (res: ServerResponse) => void,
-  files?: ReturnType<typeof loadPage>) {
+  files?: ReturnType<typeof loadPage>, sessions?: { root: string; busy: (id: string) => boolean; warn: (message: string) => void }) {
   const { headers, method, url = '' } = req;
   const port = req.socket.localPort;
   function reply(status: number, body: object = {}) {
@@ -69,6 +70,20 @@ export function control(req: IncomingMessage, res: ServerResponse, inFlight: num
     }
     if (method === 'GET' && url === '/_mc/api/proxy') {
       return reply(200, { version: manifest.version, port, uptime: process.uptime(), inFlight });
+    }
+    if (sessions && method === 'GET' && url === '/_mc/api/sessions') {
+      if (process.platform === 'win32') res.setHeader('X-MC-Ignore-Project-Case', '1');
+      void readSessions(sessions.root).then(rows => reply(200, rows.map(row =>
+        ({ ...row, cwd: undefined, active: sessions.busy(row.id) }))), () => reply(500));
+      return;
+    }
+    const match = /^\/_mc\/api\/sessions\/([a-zA-Z0-9_-]{1,128})(\?confirm=1)?$/.exec(url);
+    if (sessions && method === 'DELETE' && match) {
+      void deleteSession(match[1]!, !!match[2], sessions).then(() => reply(200), (error: unknown) => {
+        const reason = refusals.get(error);
+        reply(reason === 'missing' ? 404 : reason ? 409 : 500, { reason });
+      });
+      return;
     }
     return reply(404);
   }

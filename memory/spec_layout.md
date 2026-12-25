@@ -9,7 +9,7 @@ renamed.
 |---|---|---|---|
 | `src/cli.ts` | The `mc` command: `--version`, `on`, `off`, `status`, `ui`, `sessions`, `config`, `start`, `stop`, and `serve` with its options, request log and stop | `serve`, `configure` | [forwarding.md](arch/forwarding.md) |
 | `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
-| `src/claude-code.ts` | Reads Claude Code's headers: which requests are compressed, and the session key | `route`, `uncompressible` | [claude-code.md](arch/claude-code.md) |
+| `src/claude-code.ts` | Reads Claude Code's requests: which are compressed, the session key, the session's label | `route`, `uncompressible`, `sessionLabel` | [claude-code.md](arch/claude-code.md) |
 | `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine` | [compression.md](arch/compression.md) |
 | `src/engine/inject.ts` | The prompt, the tool list and the nudges added to a request | `inject`, `createNudge`, `isOwnTool` | [compression.md](arch/compression.md) |
 | `src/engine/budget.ts` | The context size given to the kernel: reported usage or an estimate | `createBudget` | [compression.md](arch/compression.md) |
@@ -21,7 +21,7 @@ renamed.
 | `src/engine/markers.ts` | Writes the visible `[ACP]` lines and removes them from later requests | `markers`, `strip` | [compression.md](arch/compression.md) |
 | `src/engine/session.ts` | A session's state, to and from plain data | `newSession`, `snapshot`, `hydrate` | [compression.md](arch/compression.md) |
 | `src/engine/adoption.ts` | Finds a fork's parent, copies its blocks, cleans up after `/compact` | `history`, `adopt`, `compact` | [compression.md](arch/compression.md) |
-| `src/sessions.ts` | `mc sessions`, session delete and expiry | `listSessions`, `deleteSession`, `scheduleExpiry` | [compression.md](arch/compression.md) |
+| `src/sessions.ts` | The session list for `mc sessions` and the page, delete and expiry | `listSessions`, `readSessions`, `deleteSession`, `scheduleExpiry` | [compression.md](arch/compression.md) |
 | `src/store.ts` | The session folders and atomic writes; a request's working directory | `openStore`, `requestDirectory`, `atomic` | [compression.md](arch/compression.md) |
 | `src/filter.ts` | Removes imitated tags and `[ACP]` lines from streamed text | `createFilter` | [compression.md](arch/compression.md) |
 | `src/loop.ts` | Joins upstream rounds into one reply, streamed or not | `relayStream`, `relayMessage` | [compression.md](arch/compression.md) |
@@ -32,7 +32,7 @@ renamed.
 | `src/lifetime.ts` | `mc start`, `mc stop` and `mc ui`; asks the running proxy who it is | `start`, `stop`, `status`, `openUI` | [lifetime.md](arch/lifetime.md) |
 | `src/control.ts` | The control address `/_mc/` inside the proxy; serves the page and its data | `control`, `reserved`, `loadPage` | [lifetime.md](arch/lifetime.md) |
 | `src/ui/index.html`, `src/ui/style.css`, `src/ui/icon.svg` | The page's frame and look | — | [web-ui.md](arch/web-ui.md) |
-| `src/ui/app.js` | Tabs, the proxy's state, refreshing | `poll` | [web-ui.md](arch/web-ui.md) |
+| `src/ui/app.js` | Tabs, the proxy's state, refreshing, the Sessions view | `poll` | [web-ui.md](arch/web-ui.md) |
 | `src/logs.ts` | The background proxy's daily log files | `createLogs` | [lifetime.md](arch/lifetime.md) |
 | `src/upstream.ts` | The upstream client, the only module with outbound connections | `createUpstream` | [forwarding.md](arch/forwarding.md) |
 

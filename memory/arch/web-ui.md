@@ -18,6 +18,8 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 
 - The page is type-checked through JSDoc (`src/ui/tsconfig.json`).
 - `poll` in `src/ui/app.js` refreshes a view every 3 s: never while the tab is hidden, at once when it is shown again, never two requests at a time. A view stops it when the user leaves.
+- **Sessions.** `GET /_mc/api/sessions` lists them through the reader that `mc sessions` uses (`src/sessions.ts`). It yields between sessions, agents and every 32 files. Unlike the command, the page skips what it cannot read.
+- **Delete.** `DELETE /_mc/api/sessions/<id>` takes the full ID only. 409 `active` while a request of it runs, always; 409 `recent` if used in the last hour, unless `?confirm=1`; 404 if gone.
 - `mc ui` starts the proxy if needed, prints the address and opens the browser (`BROWSER`, or the system's own). A proxy too old to have the page (no `ui` in `/_mc/status`) gets a message instead.
 
 ## Invariants
@@ -30,6 +32,9 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 
 - **A tab hidden and shown during a request** lost its refresh, because the pending request counted as one.
 - **A detached browser must not keep the caller's directory** as its working directory: Windows would lock it.
+
+- **Project roots are looked up without blocking.** A path on a disconnected share would stall every streamed reply. At most two lookups run at once, shared by all readers; a list waits 500 ms, then shows the folder's name.
+- **Code that runs in the proxy must not write to the console**: `mc start` has closed its stderr. Use `warn`.
 
 ## Tests
 

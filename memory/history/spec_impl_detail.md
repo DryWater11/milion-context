@@ -7,6 +7,16 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-25 · P4 step 2 · Sessions
+
+- **Summary:** The page lists the saved sessions with a readable label, filters them by project and deletes them.
+- **Changes:** `src/sessions.ts` (one reader for `mc sessions` and the page, delete from the page), `src/claude-code.ts` (`sessionLabel`), `src/store.ts` (`label` in `meta.json`), `src/config.ts` (project lookup without blocking), `src/control.ts`,
+  `src/proxy.ts`, `src/ui/`, `tests/session-commands.test.ts`, `tests/sessions.test.ts`, `tests/ui.test.ts`, `tests/browser.ts`; `tests/lifetime.test.ts` (closes its listeners first); [web-ui.md](../arch/web-ui.md), [compression.md](../arch/compression.md). Built by pi.
+- **Decisions:** the page skips sessions it cannot read, `mc sessions` still fails with the file error. The server tells the page whether paths ignore case. At most two project lookups run at once and a list waits 500 ms for them, so a disconnected share
+  can leave folder names in place of paths for a while.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 319/321, 0 failures, 2 skipped; kernel tests 1706/1706. Four review rounds; the user allowed the fourth, and the fixes for its findings without a fifth. Listing 1,000 session folders takes about 9 ms.
+- **Issues and follow-ups:** `tests/status.test.ts` "foreign program on the configured port gets only a status probe" failed once on an overloaded machine, cause unknown. `mc sessions` can fail with an error if a session is deleted while it lists. The live tests were not run.
+
 ## 2026-12-25 · P4 step 1 · The page's frame
 
 - **Summary:** The proxy serves a local page with tabs and its own state, and `mc ui` opens it.

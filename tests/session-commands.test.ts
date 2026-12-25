@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import disk, { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { describe, test, type TestContext } from 'node:test';
 import { createConfig } from '../src/config.ts';
@@ -40,8 +40,8 @@ function setup(t: TestContext) {
   const data = join(home, '.local', 'share', 'milion-context');
   const config = join(home, '.config', 'milion-context', 'config.json');
   const env = { ...process.env, HOME: home, USERPROFILE: home };
-  async function run(args: string[], code = 0, cwd = root) {
-    const child = spawn(process.execPath, [cli, 'sessions', ...args], { cwd, env, timeout: 20000 });
+  async function run(args: string[], code = 0, cwd = root, nodeArgs: string[] = []) {
+    const child = spawn(process.execPath, [...nodeArgs, cli, 'sessions', ...args], { cwd, env, timeout: 20000 });
     const closed = once(child, 'close') as Promise<[number | null]>;
     const [[exit], out, err] = await Promise.all([closed, text(child.stdout), text(child.stderr)]);
     assert.equal(exit, code, `${args.join(' ')}: ${out}${err}`);
@@ -109,7 +109,13 @@ async function start(t: TestContext, { home, root, data }: Fixture) {
     await Promise.race([held.promise, pending.then(r => assert.fail(`request was not held: ${r.body}`))]);
     return () => { resume.resolve(); return pending; };
   }
-  return { seen, warnings, replies, send, hold };
+  async function api(path = '', origin = true) {
+    const target = new URL(`/_mc/api/sessions${path}`, url);
+    return fetch(target, { method: path ? 'DELETE' : 'GET', headers: {
+      'X-MC-Control': '1', 'Sec-Fetch-Site': 'same-origin', ...(origin && { Origin: target.origin }),
+    } });
+  }
+  return { seen, warnings, replies, send, hold, api };
 }
 
 function noTrace(data: string, id: string) {
@@ -134,7 +140,7 @@ describe('mc sessions', { concurrency: true }, () => {
     seed('main0000more', ago(4 * hour), main);
     seed('sub00000more', ago(2 * hour), sub);
     seed('tree0000more', ago(3 * hour), linked);
-    const gone = join(home, 'deleted');
+    const gone = join(home, 'deleted') + '/';
     seed('gone0000more', ago(hour), gone);
     for (const cwd of [sub, linked]) {
       const out = await run([], 0, cwd);
@@ -234,6 +240,37 @@ describe('mc sessions', { concurrency: true }, () => {
     assert.equal(readFileSync(join(target, 'file'), 'utf8'), 'safe');
   });
 
+  test('the page lists agent activity and deletes only by full ID, with confirmation for recent use', async t => {
+    const f = setup(t), id = randomUUID(), label = 'Private task ' + randomUUID();
+    const { send, hold, api } = await start(t, f);
+    await send(id, [{ role: 'user', content: label }]);
+    const finish = await hold(id, 'worker');
+    const list = await api();
+    assert.equal(list.status, 200);
+    const [row] = await list.json() as Record<string, unknown>[];
+    assert.equal(row?.id, id);
+    assert.equal(row?.shortId, id.slice(0, 8));
+    assert.equal(row?.project, f.root);
+    assert.equal(row?.label, label);
+    assert.equal(row?.active, true);
+    assert.equal((row?.agents as { label: string }[])[0]?.label, 'start');
+    const path = `/${id}`, confirmed = `${path}?confirm=1`;
+    assert.equal((await api(confirmed, false)).status, 403);
+    assert.equal((await api(`/${id.slice(0, 8)}?confirm=1`)).status, 404);
+    const active = await api(confirmed);
+    assert.equal(active.status, 409);
+    assert.deepEqual(await active.json(), { reason: 'active' });
+    assert.equal((await finish()).status, 200);
+    const recent = await api(path);
+    assert.equal(recent.status, 409);
+    assert.deepEqual(await recent.json(), { reason: 'recent' });
+    assert.equal((await api(confirmed)).status, 200);
+    assert.equal((await api(confirmed)).status, 404);
+    assert.deepEqual(await (await api()).json(), []);
+    noTrace(f.data, id);
+    noTrace(f.data, label);
+  });
+
   test('a late reply cannot recreate a forced deletion; the next request starts uncompressed', async t => {
     const f = setup(t), id = randomUUID();
     const { send, seen, replies, hold } = await start(t, f);
@@ -275,6 +312,178 @@ describe('mc sessions', { concurrency: true }, () => {
 });
 
 // Built-in mocks and the clock are process-wide; keep them outside the concurrent CLI cases.
+test('an unreadable session fails the CLI list but the page skips it and keeps short IDs unique', async t => {
+  const f = setup(t);
+  const visible = f.seed('shared00aaaa', ago(2 * hour));
+  const hidden = f.seed('shared00bbbb', ago(2 * hour));
+  const { api } = await start(t, f);
+  const read = disk.readFileSync;
+  const blocked = t.mock.method(disk, 'readFileSync', (...args: Parameters<typeof read>) => {
+    if (args[0] === meta(hidden)) throw Object.assign(new Error('unreadable'), { code: 'EACCES' });
+    return read(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const rows = await (await api()).json() as { shortId: string }[];
+    assert.deepEqual(rows.map(row => row.shortId), ['shared00a']);
+    const deny = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; const read = fs.readFileSync;
+      fs.readFileSync = (path, ...args) => {
+        if (path === ${JSON.stringify(meta(hidden))}) throw Object.assign(new Error('unreadable'), { code: 'EACCES' });
+        return read(path, ...args);
+      }; syncBuiltinESMExports();`;
+    assert.match(await f.run(['--all'], 1, f.root, ['--import', `data:text/javascript,${encodeURIComponent(deny)}`]), /unreadable/);
+    await f.run(['delete', rows[0]!.shortId]);
+    assert.ok(!existsSync(visible) && existsSync(hidden));
+  } finally {
+    blocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('the page yields within one session while reading agents and counting files', async t => {
+  const f = setup(t), folder = f.seed('large', ago(hour));
+  for (let i = 0; i < 4; i++) f.seed('large', ago(hour), f.root, `worker${i}`);
+  const exports = join(folder, 'exports');
+  for (let i = 0; i < 160; i++) put(join(exports, String(i)), 'data');
+  const { api } = await start(t, f);
+  const read = disk.readFileSync, stat = disk.lstatSync;
+  // Expiry can read the same metadata at startup. Observe the last read of each file.
+  const agents = new Map<string, number>(), files = new Set<number>();
+  let turn = 0;
+  const reads = t.mock.method(disk, 'readFileSync', (...args: Parameters<typeof read>) => {
+    if (String(args[0]).startsWith(join(folder, 'agents'))) {
+      agents.set(String(args[0]), turn);
+      setImmediate(() => turn++);
+    }
+    return read(...args);
+  });
+  const stats = t.mock.method(disk, 'lstatSync', (...args: Parameters<typeof stat>) => {
+    if (dirname(String(args[0])) === exports) {
+      if (!files.size) setImmediate(() => turn++);
+      files.add(turn);
+    }
+    return stat(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const [row] = await (await api()).json() as { agents: unknown[]; size: number }[];
+    assert.equal(row?.agents.length, 4);
+    assert.ok(row.size >= 160 * 4);
+    assert.equal(new Set(agents.values()).size, 4);
+    assert.ok(files.size > 1);
+  } finally {
+    reads.mock.restore();
+    stats.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('a stalled project falls back without delaying other projects or queuing repeated lookups', { timeout: 5000 }, async t => {
+  const f = setup(t);
+  const slow = join(f.home, 'disconnected'), linked = join(f.home, 'linked');
+  const git = join(f.root, '.git', 'worktrees', 'linked');
+  put(join(linked, '.git'), `gitdir: ${git}\n`);
+  put(join(git, 'commondir'), '../..');
+  const folder = f.seed('slow', ago(hour), slow);
+  f.seed('fast', ago(hour), linked);
+  const { api } = await start(t, f);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stat = fs.stat, read = fs.readFile;
+  let resolved = Promise.withResolvers<void>();
+  const lookup = t.mock.method(fs, 'readFile', async (path: string, encoding: BufferEncoding) => {
+    const result = await read(path, encoding);
+    if (path === join(git, 'commondir')) resolved.resolve();
+    return result;
+  });
+  let calls = 0;
+  const resume = Promise.withResolvers<void>();
+  const probe = t.mock.method(fs, 'stat', async (path: string) => {
+    if (path === join(slow, '.git')) {
+      calls++;
+      await resume.promise;
+      return statSync(join(f.root, '.git'));
+    }
+    return stat(path);
+  });
+  syncBuiltinESMExports();
+  try {
+    for (let i = 0; i < 2; i++) {
+      const response = api();
+      await resolved.promise;
+      await new Promise<void>(done => setImmediate(done));
+      t.mock.timers.tick(500);
+      resolved = Promise.withResolvers<void>();
+      const rows = await (await response).json() as { id: string; project: string }[];
+      assert.equal(rows.find(r => r.id === 'fast')?.project, f.root);
+      assert.equal(rows.find(r => r.id === 'slow')?.project, basename(dirname(folder)));
+    }
+    assert.equal(calls, 1);
+  } finally {
+    resume.resolve();
+    await new Promise<void>(done => setImmediate(done));
+    probe.mock.restore();
+    lookup.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('concurrent page readers share a running project lookup', { timeout: 5000 }, async t => {
+  const f = setup(t), sub = join(f.root, 'sub');
+  mkdirSync(sub);
+  f.seed('shared', ago(hour), sub);
+  const { api } = await start(t, f);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stat = fs.stat, entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  let calls = 0;
+  const probe = t.mock.method(fs, 'stat', async (path: string) => {
+    if (path === join(sub, '.git')) {
+      calls++;
+      entered.resolve();
+      await resume.promise;
+    }
+    // Only the second scan sees the additional project.
+    if (path === join(f.home, '.git')) resume.resolve();
+    return stat(path);
+  });
+  syncBuiltinESMExports();
+  try {
+    const first = api();
+    await entered.promise;
+    f.seed('other', ago(2 * hour), f.home);
+    for (const response of await Promise.all([first, api()])) {
+      const rows = await response.json() as { id: string; project: string }[];
+      assert.equal(rows.find(r => r.id === 'shared')?.project, f.root);
+    }
+    assert.equal(calls, 1);
+  } finally {
+    resume.resolve();
+    probe.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('page deletion sends interrupted cleanup warnings to the proxy logger', async t => {
+  const f = setup(t);
+  const old = f.seed('expired', ago(40 * day));
+  const { warnings, api } = await start(t, f);
+  await t.waitFor(() => assert.ok(!existsSync(old)));
+  const trash = join(f.data, '.trash', randomUUID());
+  put(state(trash), 'left behind');
+  const folder = f.seed('remove', ago(2 * hour));
+  const rm = fs.rm;
+  const remove = t.mock.method(fs, 'rm', (path: string, options: Parameters<typeof rm>[1]) => path === trash
+    ? Promise.reject(Object.assign(new Error('blocked'), { code: 'EACCES' })) : rm(path, options));
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await api('/remove')).status, 200);
+    assert.ok(!existsSync(folder));
+    assert.ok(warnings.includes('Could not finish removing a deleted session: EACCES'));
+  } finally {
+    remove.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test('expiry reports a failed removal by code and short ID, never by path', async t => {
   const f = setup(t), id = randomUUID();
   const folder = f.seed(id, ago(40 * day));

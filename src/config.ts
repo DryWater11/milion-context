@@ -1,4 +1,5 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { defaults, type Settings } from './settings.ts';
@@ -12,12 +13,19 @@ const projectName = '.milion-context.json';
 type Fields = Record<string, unknown>;
 type FileConfig = Partial<Settings> & { models?: Record<string, Partial<Settings>> };
 
-function mainCheckout(gitFile: string) {
-  const target = /^gitdir:\s*(.+)$/i.exec(readFileSync(gitFile, 'utf8').trim())?.[1];
+// The CLI and config resolver walk synchronously. The page makes the same probes asynchronously.
+type Search<T> = Generator<{ path: string; read?: boolean }, T, string | boolean | undefined>;
+
+function* mainCheckout(gitFile: string): Search<string | undefined> {
+  const file = yield { path: gitFile, read: true };
+  if (typeof file !== 'string') return;
+  const target = /^gitdir:\s*(.+)$/i.exec(file.trim())?.[1];
   if (!target) return;
   const git = resolve(dirname(gitFile), target), common = join(git, 'commondir');
-  if (!statSync(common, { throwIfNoEntry: false })) return;
-  const directory = resolve(git, readFileSync(common, 'utf8').trim());
+  if ((yield { path: common }) === undefined) return;
+  const contents = yield { path: common, read: true };
+  if (typeof contents !== 'string') return;
+  const directory = resolve(git, contents.trim());
   if (basename(directory) === '.git') return dirname(directory);
 }
 
@@ -30,6 +38,32 @@ function projectFile(cwd: string) {
 }
 
 function search(cwd: string, config: boolean) {
+  const walk = projectSearch(cwd, config);
+  let step = walk.next();
+  while (!step.done) {
+    const { path, read } = step.value;
+    step = walk.next(read ? readFileSync(path, 'utf8') : statSync(path, { throwIfNoEntry: false })?.isFile());
+  }
+  return step.value;
+}
+
+export async function asyncProjectRoot(cwd: string) {
+  const walk = projectSearch(cwd, false);
+  let step = walk.next();
+  while (!step.done) {
+    const { path, read } = step.value;
+    if (read) step = walk.next(await readFile(path, 'utf8'));
+    else {
+      const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      step = walk.next(info?.isFile());
+    }
+  }
+  return resolve(step.value);
+}
+
+function* projectSearch(cwd: string, config: boolean): Search<string> {
   let root: string | undefined;
   let dir = resolve(cwd);
   for (;;) {
@@ -37,9 +71,9 @@ function search(cwd: string, config: boolean) {
     if (config && lstatSync(path, { throwIfNoEntry: false })) return path;
     if (!root) {
       const git = join(dir, '.git');
-      const stat = statSync(git, { throwIfNoEntry: false });
-      if (stat) {
-        const main = stat.isFile() ? mainCheckout(git) : undefined;
+      const file = yield { path: git };
+      if (file !== undefined) {
+        const main = file ? yield* mainCheckout(git) : undefined;
         if (!config) return main ?? dir;
         if (main) {
           root = main;

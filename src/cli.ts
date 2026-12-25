@@ -104,7 +104,7 @@ try {
     process.exitCode = await reportStatus();
   } else if (command === 'sessions') {
     if (!args.length || (args.length === 1 && args[0] === '--all')) {
-      console.log(listSessions(args.length > 0));
+      console.log(await listSessions(args.length > 0));
     } else if (args[0] === 'delete' && (args.length === 2 || (args.length === 3 && args[2] === '--force'))) {
       console.log(await deleteSession(args[1]!, args.length === 3));
     } else usageError(usage);

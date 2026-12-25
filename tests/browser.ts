@@ -15,13 +15,15 @@ type Reply = { result?: { value?: unknown }; exceptionDetails?: unknown; errorTe
 type Message = {
   id?: number; result: Reply; error?: { message: string };
   method?: string; params: {
-    type?: string; entry?: { level: string }; issue?: { code: string }; response?: { status: number; url: string };
+    type?: string; entry?: { level: string; source: string; url?: string; text: string }; issue?: { code: string }; response?: { status: number; url: string };
   };
 };
 
 function page(socket: WebSocket) {
   const errors: string[] = [];
   const pending = new Map<number, PromiseWithResolvers<Reply>>();
+  let conflict: string | undefined;
+  let received = false;
   let id = 0;
   socket.onmessage = event => {
     const { id, result, error, method, params } = JSON.parse(String(event.data)) as Message;
@@ -30,7 +32,13 @@ function page(socket: WebSocket) {
       if (error) call?.reject(new Error(error.message));
       else call?.resolve(result);
     } else if (method === 'Network.responseReceived' && params.response && params.response.status >= 400) {
-      errors.push(`${params.response.status} ${params.response.url}`);
+      const { status, url } = params.response;
+      if (!received && status === 409 && url.split('?')[0] === conflict) received = true;
+      else errors.push(`${status} ${url}`);
+    } else if (method === 'Log.entryAdded' && params.entry?.source === 'network' && conflict &&
+      params.entry.url?.split('?')[0] === conflict && params.entry.text.includes('409')) {
+      // Chrome also logs the refused request as a network error.
+      return;
     } else if (method === 'Runtime.exceptionThrown' ||
       (method === 'Runtime.consoleAPICalled' && (params.type === 'error' || params.type === 'assert')) ||
       (method === 'Log.entryAdded' && params.entry?.level === 'error') ||
@@ -79,7 +87,14 @@ function page(socket: WebSocket) {
     await wait(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`);
   }
 
-  return { send, open, evaluate, wait, errors };
+  return {
+    send, open, evaluate, wait,
+    expectConflict(url: string) { conflict = url; },
+    check() {
+      if (conflict) assert.ok(received, `Expected 409 for ${conflict}`);
+      assert.deepEqual(errors, []);
+    },
+  };
 }
 
 export async function withBrowser(t: TestContext, run: (tab: ReturnType<typeof page>) => Promise<void>) {
@@ -109,7 +124,7 @@ export async function withBrowser(t: TestContext, run: (tab: ReturnType<typeof p
     const tab = page(socket);
     for (const domain of ['Runtime', 'Log', 'Network', 'Audits']) await tab.send(`${domain}.enable`);
     await run(tab);
-    assert.deepEqual(tab.errors, []);
+    tab.check();
   } finally {
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ id: 0, method: 'Browser.close' }));

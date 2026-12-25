@@ -44,7 +44,7 @@ state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists
 | Item | Content |
 |---|---|
 | `state.json` | Version, SHA-256 digest and everything needed to continue. Its rename is the commit point of a save |
-| `meta.json` | IDs, project, directory, times, model, and the history fingerprint that fork matching reads |
+| `meta.json` | IDs, project, directory, times, model, label, and the history fingerprint that fork matching reads |
 | `exports/` | Files written by `decompress`, `acp_retrieve` and `acp_read_original_image` |
 | `agents/<agent-id>/` | The same for one subagent |
 
@@ -61,6 +61,7 @@ state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists
 
 - **Last use** is the latest of a session and its subagents. Every conversation request counts: unchanged state still updates `meta.json`, at most once a minute. A folder without readable
   metadata is shown as damaged and counts by its newest file.
+- **The label** is the first user message with real text, without what Claude Code adds, at most 80 characters (`sessionLabel` in `src/claude-code.ts`). The first request that yields one sets it, side replies and compactions do not, and it is never replaced. It is never logged.
 - `mc sessions` lists the sessions of this project, `--all` those of every project. `mc sessions delete <id>` takes a unique prefix over all projects and refuses a session used in the last hour
   without `--force`.
 - **A delete** renames the folder to a random name in `.trash` beside `sessions/`, in one step, then removes it; the next delete or expiry finishes an interrupted removal. Links are never followed.

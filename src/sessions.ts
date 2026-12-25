@@ -3,12 +3,17 @@ import { lstatSync, mkdirSync, readdirSync, rmdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { setImmediate as yieldTurn, setTimeout as wait } from 'node:timers/promises';
-import { projectRoot } from './config.ts';
+import { asyncProjectRoot, projectRoot } from './config.ts';
 import { dataRoot, directories, directory, metadata, projectName, renameAttempts, safe, validPrefix } from './store.ts';
 
 const hour = 3_600_000, day = 24 * hour;
 type Warn = (message: string) => void;
 const inUse = new Error('Session in use.');
+const missing = new Error('No matching session.');
+const changed = new Error('Session directory changed.');
+const recent = new Error('Used in the last hour.');
+export const refusals = new Map<unknown, string>([[missing, 'missing'], [changed, 'missing'], [recent, 'recent'], [inUse, 'active']]);
+type Busy = (id: string) => boolean;
 
 function reason(error: unknown) {
   if (!(error instanceof Error)) return String(error);
@@ -30,29 +35,30 @@ function* folders(root: string, warn?: Warn) {
   }
 }
 
-function files(folder: string) {
-  let bytes = 0, newest = -Infinity;
-  function visit(path: string) {
+function* files(folder: string) {
+  let bytes = 0, newest = -Infinity, count = 0;
+  function* visit(path: string): Generator<string> {
+    if (++count % 32 === 0) yield dirname(path);
     const stat = lstatSync(path);
     if (stat.isDirectory()) {
-      for (const name of readdirSync(path)) visit(join(path, name));
+      for (const name of readdirSync(path)) yield* visit(join(path, name));
     } else if (stat.isFile()) {
       newest = Math.max(newest, stat.mtimeMs);
       bytes += stat.size;
     }
   }
-  visit(folder);
+  yield* visit(folder);
   return { bytes, newest: newest === -Infinity ? lstatSync(folder).mtimeMs : newest };
 }
 
 function checkSession(folder: string) {
   const project = dirname(folder);
   const stat = directory(dirname(project)) && directory(project) && directory(folder);
-  if (!stat) throw new Error('Session directory changed.');
+  if (!stat) throw changed;
   return stat;
 }
 
-function describe(folder: string, size = false) {
+function* describe(folder: string, size = false) {
   const id = basename(folder);
   let damaged = false;
   function info(path: string, agent?: string) {
@@ -68,28 +74,43 @@ function describe(folder: string, size = false) {
   const main = info(folder);
   let last = main ? Date.parse(main.lastUsed) : -Infinity;
   let cwd = main?.cwd, model = main?.model;
-  const agents = join(folder, 'agents');
-  if (lstatSync(agents, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const path of directories(agents)) {
-      const agent = info(path, basename(path));
+  const agents = [];
+  const dir = join(folder, 'agents');
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const path of directories(dir)) {
+      if (size) yield path;
+      const id = basename(path);
+      const agent = info(path, id);
+      if (size) agents.push({ id, label: agent?.label, model: agent?.model, damaged: !agent,
+        lastUse: agent ? Date.parse(agent.lastUsed) : (yield* files(path)).newest });
       if (!agent) continue;
       cwd ||= agent.cwd;
       model ||= agent.model;
       last = Math.max(last, Date.parse(agent.lastUsed));
     }
   }
-  const stats = size || damaged ? files(folder) : undefined;
+  const stats = size || damaged ? yield* files(folder) : undefined;
   if (damaged) last = Math.max(last, stats!.newest);
-  return { last, cwd, model, damaged, bytes: stats?.bytes ?? 0 };
+  return { last, cwd, model, label: main?.label, damaged, bytes: stats?.bytes ?? 0,
+    agents: agents.sort((a, b) => b.lastUse - a.lastUse) };
 }
 
-function inventory() {
-  const entries = [...folders(dataRoot)].map(folder => ({ folder, id: basename(folder) }));
+// Expiry and deletion must finish the last check and rename in the same turn.
+function lastUse(folder: string) {
+  const scan = describe(folder);
+  let step = scan.next();
+  while (!step.done) step = scan.next();
+  return step.value.last;
+}
+
+function inventory(root: string, warn?: Warn) {
+  const entries = [...folders(root, warn)].map(folder => ({ folder, id: basename(folder) }));
   entries.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  return entries.map(({ folder, id }, i) => {
+  return entries.map((entry, i) => {
+    const { id } = entry;
     let length = 8;
     while (length < id.length && [entries[i - 1], entries[i + 1]].some(e => e?.id.startsWith(id.slice(0, length)))) length++;
-    return { folder, id, short: id.slice(0, length) };
+    return { ...entry, shortId: id.slice(0, length) };
   });
 }
 
@@ -106,22 +127,88 @@ function readable(bytes: number) {
   return `${bytes.toFixed(1)} TiB`;
 }
 
-export function listSessions(all: boolean) {
+async function scan(root: string, skipUnreadable: boolean) {
+  const rows = [];
+  for (const { folder, id, shortId } of inventory(root, skipUnreadable ? () => {} : undefined)) {
+    await yieldTurn();
+    try {
+      checkSession(folder);
+      const walk = describe(folder, true);
+      let step = walk.next();
+      while (!step.done) {
+        await yieldTurn();
+        checkSession(folder);
+        const parents = [];
+        for (let dir = step.value; dir !== folder; dir = dirname(dir)) parents.push(dir);
+        for (const dir of parents.reverse()) if (!directory(dir)) throw changed;
+        step = walk.next();
+      }
+      const { last, cwd, model, label, damaged, bytes, agents } = step.value;
+      const project = basename(dirname(folder));
+      rows.push({ id, shortId, cwd, project, model, label, damaged, lastUse: last, size: bytes, agents });
+    } catch (error) {
+      if (!skipUnreadable) throw error;
+    }
+  }
+  return rows.sort((a, b) => b.lastUse - a.lastUse);
+}
+
+// A timed-out share can still occupy a filesystem thread. Keep its slot until the OS answers.
+type Listener = (project?: string) => void;
+const pending = new Map<string, Set<Listener>>();
+
+export async function readSessions(root: string) {
+  const rows = await scan(root, true);
+  const paths = new Set(rows.flatMap(row => row.cwd ? [row.cwd] : []));
+  const projects = new Map<string, string>();
+  const waiting = new Map<string, Listener>();
+  const done = Promise.withResolvers<void>();
+  function schedule() {
+    const queue = paths.values();
+    const shared = [...pending.keys()].filter(cwd => paths.has(cwd));
+    while (shared.length || (paths.size && pending.size < 2)) {
+      const cwd = shared.pop() ?? queue.next().value!;
+      const listeners = pending.get(cwd) ?? new Set<Listener>();
+      if (!pending.has(cwd)) {
+        pending.set(cwd, listeners);
+        void asyncProjectRoot(cwd).catch(() => undefined).then(project => {
+          pending.delete(cwd);
+          for (const receive of listeners) receive(project);
+        });
+      }
+      paths.delete(cwd);
+      const receive: Listener = project => {
+        if (project) projects.set(cwd, project);
+        waiting.delete(cwd);
+        schedule();
+      };
+      listeners.add(receive);
+      waiting.set(cwd, receive);
+    }
+    if (!waiting.size) done.resolve();
+  }
+  schedule();
+  await Promise.race([done.promise, wait(500, undefined, { ref: false })]);
+  for (const [cwd, receive] of waiting) pending.get(cwd)?.delete(receive);
+  for (const row of rows) if (row.cwd) row.project = projects.get(row.cwd) ?? row.project;
+  return rows;
+}
+
+export async function listSessions(all: boolean) {
   const root = all ? '' : projectRoot(process.cwd());
   const known = all ? [] : [projectName(root), projectName(process.cwd())];
-  const rows = inventory().flatMap(({ folder, short }) => {
-    const { last, cwd, model, damaged, bytes } = describe(folder, true);
+  const rows = await scan(dataRoot, false);
+  return rows.flatMap(({ shortId, lastUse, cwd, project, model, damaged, size }) => {
     if (!all) {
       try {
-        if (cwd ? relative(root, projectRoot(cwd)) !== '' : !damaged || !known.includes(basename(dirname(folder)))) return [];
+        if (cwd ? relative(root, projectRoot(cwd)) !== '' : !damaged || !known.includes(project)) return [];
       } catch { return []; }
     }
-    const line = [short, local(last), model || '-', readable(bytes)];
+    const line = [shortId, local(lastUse), model || '-', readable(size)];
     if (damaged) line.push('(damaged)');
     if (all) line.push(cwd || '-');
-    return [{ last, line: line.join('  ').replace(/[\r\n]/g, ' ') }];
-  });
-  return rows.sort((a, b) => b.last - a.last).map(r => r.line).join('\n') || 'No sessions.';
+    return [line.join('  ').replace(/[\r\n]/g, ' ')];
+  }).join('\n') || 'No sessions.';
 }
 
 const erase = (path: string) => rm(path, { force: true, recursive: true, maxRetries: 3 });
@@ -142,7 +229,7 @@ async function remove(folder: string, trash: string, check: () => void) {
   function beforeRename() {
     const current = checkSession(folder);
     if (!directory(trash) || current.ino !== original.ino || current.birthtimeMs !== original.birthtimeMs) {
-      throw new Error('Session directory changed.');
+      throw changed;
     }
     check();
   }
@@ -151,23 +238,25 @@ async function remove(folder: string, trash: string, check: () => void) {
   await erase(dest);
 }
 
-export async function deleteSession(prefix: string, force: boolean) {
+export async function deleteSession(prefix: string, force: boolean, web?: { root: string; busy: Busy; warn: Warn }) {
   if (!validPrefix(prefix)) throw new Error('Invalid session ID.');
-  const trash = join(dataRoot, '.trash');
-  await clean(trash, message => console.error(message));
-  const matches = inventory().filter(e => e.id.startsWith(prefix));
+  const root = web?.root ?? dataRoot;
+  const trash = join(root, '.trash');
+  await clean(trash, web?.warn ?? console.error);
+  const matches = inventory(root).filter(e => web ? e.id === prefix : e.id.startsWith(prefix));
   const [entry] = matches;
-  if (!entry) throw new Error('No matching session.');
-  if (matches.length > 1) throw new Error(`Ambiguous session ID: ${matches.map(e => e.short).join(', ')}`);
+  if (!entry) throw missing;
+  if (matches.length > 1) throw new Error(`Ambiguous session ID: ${matches.map(e => e.shortId).join(', ')}`);
   await remove(entry.folder, trash, () => {
+    if (web?.busy(entry.id)) throw inUse;
     if (force) return;
-    const { last } = describe(entry.folder);
-    if (last > Date.now() - hour) throw new Error(`Last used ${local(last)}. Use --force to delete this session.`);
+    const last = lastUse(entry.folder);
+    if (last > Date.now() - hour) throw web ? recent : new Error(`Last used ${local(last)}. Use --force to delete this session.`);
   });
-  return `Deleted session ${entry.short}.`;
+  return `Deleted session ${entry.shortId}.`;
 }
 
-export function scheduleExpiry(root = dataRoot, days: () => number, busy: (id: string) => boolean, warn: Warn) {
+export function scheduleExpiry(root = dataRoot, days: () => number, busy: Busy, warn: Warn) {
   let stopped = false;
   async function expire() {
     await yieldTurn();
@@ -179,7 +268,7 @@ export function scheduleExpiry(root = dataRoot, days: () => number, busy: (id: s
       await yieldTurn();
       if (stopped) return;
       const id = basename(folder);
-      const expired = () => !stopped && !busy(id) && describe(folder).last < cutoff;
+      const expired = () => !stopped && !busy(id) && lastUse(folder) < cutoff;
       try {
         checkSession(folder);
         if (!expired()) continue;

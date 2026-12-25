@@ -20,6 +20,7 @@ const tool = (name: string, input: object) => ({ type: 'tool_use', id: 'call', n
 const fold = tool('compress', { content: 'm00002–m00003 Record\nThe inventory was checked and the first two entries were recorded.' });
 const stateOf = (dir: string) => join(dir, 'state.json');
 const contents = (dir: string) => readFileSync(stateOf(dir), 'utf8');
+const label = (dir: string) => (JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8')) as { label?: string }).label;
 const blocks = (dir: string) => (JSON.parse(contents(dir)) as { state: { blocks: { blockId: string }[] } }).state.blocks.map(b => b.blockId);
 
 async function setup(t: TestContext) {
@@ -334,6 +335,82 @@ test('equal and truncated replays stay fresh; a changed tail inherits only fully
   assert.deepEqual(blocks(folder('partial')), []);
   assert.doesNotMatch(contents(folder('partial')), /needle/);
   assert.match(contents(folder('partial')), /"nextBlockId":2/);
+});
+
+test('labels skip Claude Code additions and tool results without changing the upstream text', async t => {
+  const { folder, request, seen, warnings } = await setup(t);
+  const prompt = '  Check\t\u0000this <b>file</b>  ';
+  const messages = [
+    { role: 'user', content: '<local-command-caveat>Caveat: ignore this</local-command-caveat>' },
+    { role: 'user', content: '<local-command-stdout>done</local-command-stdout>' },
+    { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context. Summary: old.' },
+    { role: 'assistant', content: [tool('Read', {})] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call', content: 'not the prompt' },
+      { type: 'text', text: `<system-reminder>one\ntwo</system-reminder>${prompt}` },
+      { type: 'text', text: 'please\n<system-reminder>three</system-reminder>' }] },
+  ];
+  assert.equal((await request({ messages })).status, 200);
+  assert.equal(label(folder()), 'Check this <b>file</b> please');
+  assert.ok(seen[0]!.includes(JSON.stringify(prompt).slice(1, -1)));
+  assert.doesNotMatch(warnings.join('\n'), /Check/);
+});
+
+test('nested reminder wrappers do not leak injected text into the label', async t => {
+  const { folder, send } = await setup(t);
+  const nested = '<system-reminder>outer<system-reminder>inner</system-reminder>injected</system-reminder>';
+  const content = `${nested}<system-reminder>Real ${nested}request`;
+  assert.equal((await send('main', [{ role: 'user', content }])).status, 200);
+  assert.equal(label(folder()), 'Real request');
+});
+
+test('unmatched reminder tags do not hide the first real text', async t => {
+  const { folder, send } = await setup(t);
+  const content = '<system-reminder>'.repeat(10000) + 'Review the changes';
+  assert.equal((await send('main', [{ role: 'user', content }])).status, 200);
+  assert.equal(label(folder()), 'Review the changes');
+});
+
+test('a damaged meta.json never quotes the label in errors or warnings', async t => {
+  const { folder, send, warnings } = await setup(t);
+  await send();
+  writeFileSync(join(folder(), 'meta.json'), '{"label":secret-task}');
+  const result = await send();
+  assert.equal(result.status, 409);
+  assert.doesNotMatch(result.body, /secret-task/);
+  await send('other');
+  assert.doesNotMatch(warnings.join('\n'), /secret-task/);
+});
+
+test('session and agent labels are independent and survive restart and /compact', async t => {
+  const { folder, request, send, restart } = await setup(t);
+  const command = ['<command-message>review</command-message>', '<command-name>/review</command-name>',
+    '<command-args> tests\n  only </command-args>'];
+  const messages = [{ role: 'user', content: command.map(text => ({ type: 'text', text })) }];
+  assert.equal((await request({ messages })).status, 200);
+  const task = 'a'.repeat(79) + '🙂';
+  await send('main', [{ role: 'user', content: task + ' more' }], 'subagent', 'worker');
+  await restart();
+  const summary = 'This session is being continued from a previous conversation that ran out of context. Summary: old.';
+  await send('main', [{ role: 'user', content: summary }, { role: 'user', content: 'new task' }]);
+  assert.equal(label(folder()), '/review tests only');
+  assert.equal(label(join(folder(), 'agents', 'worker')), task);
+});
+
+test('only a conversation with real user text supplies a missing or invalid label', async t => {
+  const { folder, send, request, replies, resume } = await setup(t);
+  await send('main', history, 'compaction');
+  assert.equal(label(folder()), undefined);
+  await send('main', [{ role: 'user', content: '<system-reminder>ignore me</system-reminder>' }]);
+  assert.equal(label(folder()), undefined);
+  const file = join(folder(), 'meta.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')) as object, label: 42 }));
+  replies.push('stream');
+  const side = await request({ messages: history, stream: true }, 'main', 'side_reply');
+  assert.equal(label(folder()), undefined);
+  assert.equal((await send('main', [{ role: 'user', content: 'real task' }])).status, 200);
+  resume.resolve();
+  await side.text();
+  assert.equal(label(folder()), 'real task');
 });
 
 test('a side reply and rewind preserve folds; a manual compact removes originals without reusing refs', async t => {

@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, wr
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { hydrate, type Snapshot, type Store } from './engine/session.ts';
+import { sessionLabel } from './claude-code.ts';
 import type { Body } from './engine/host.ts';
 import type { Write } from './engine/restore.ts';
 
@@ -76,6 +77,7 @@ export function atomic(path: string, body: string | Buffer, kind = 'meta', befor
 
 interface Meta {
   sessionId: string; agentId?: string; project: string; cwd: string; created: string; lastUsed: string; model: string;
+  label?: string;
   chain: Snapshot['chain'];
 }
 
@@ -96,13 +98,18 @@ function inspect(folder: string) {
 }
 
 export function metadata(folder: string): Meta {
-  const m = JSON.parse(read(folder, 'meta.json').toString()) as Meta;
+  const raw = read(folder, 'meta.json').toString();
+  let m: Meta;
+  // JSON.parse errors can quote part of the label.
+  try { m = JSON.parse(raw) as Meta; }
+  catch { throw new Error('Invalid meta.json'); }
   if (!m || (m.agentId ?? m.sessionId) !== basename(folder) || !Number.isSafeInteger(m.chain?.depth) || m.chain.depth < 0 ||
       !Array.isArray(m.chain.items) || m.chain.items.length !== Math.min(128, m.chain.depth) ||
       m.chain.items.some(item => typeof item !== 'string') ||
       [m.sessionId, m.project, m.cwd, m.created, m.lastUsed, m.model, m.chain.prefix, m.chain.tail].some(v => typeof v !== 'string')) {
     throw new Error('Invalid meta.json');
   }
+  if (typeof m.label !== 'string') delete m.label;
   return m;
 }
 
@@ -149,7 +156,7 @@ export function requestDirectory(sessionId: string, agentId: string | undefined,
 }
 
 export function openStore(sessionId: string, agentId: string | undefined, body: Body, warn: (message: string) => void,
-  root = dataRoot): Store & { reuse(body: Body, side: boolean): boolean } {
+  root = dataRoot, side = false): Store & { reuse(body: Body, side: boolean): boolean } {
   if (!safe(sessionId) || (agentId !== undefined && !safe(agentId))) throw new Error('Invalid session or agent ID');
   const base = join(root, 'sessions');
   const { project, cwd } = projectOf(body);
@@ -181,6 +188,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
     }
     const created = meta?.created ?? new Date().toISOString();
     let lastMeta = meta;
+    let label = meta?.label ?? (side ? undefined : sessionLabel(body));
     let model = String(body.model ?? ''), workingDirectory = cwd || meta?.cwd || '';
     // A failed save or deletion retires this entire group of overlapping
     // requests. Late replies must never publish its in-memory changes.
@@ -221,6 +229,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
           if (!stillCurrent()) return false;
           checkState();
           if (!side) {
+            label ??= sessionLabel(next);
             model = String(next.model ?? '');
             workingDirectory = projectOf(next).cwd || workingDirectory;
           }
@@ -293,10 +302,10 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
             checkFolder();
             checkState();
           }
-          if (next === digest && lastMeta && Date.now() - Date.parse(lastMeta.lastUsed) < 60_000) return checkState();
+          if (next === digest && lastMeta && lastMeta.label === label && Date.now() - Date.parse(lastMeta.lastUsed) < 60_000) return checkState();
           const info: Meta = { sessionId, agentId, project: parent ? basename(dirname(parent)) : project,
             cwd: workingDirectory, created, lastUsed: new Date().toISOString(), model,
-            chain: data.chain };
+            label, chain: data.chain };
           if (next === digest) {
             atomic(metaPath, JSON.stringify(info, null, 2), 'meta', checkCommit);
             lastMeta = info;

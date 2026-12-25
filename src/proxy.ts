@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { control, loadPage, reserved } from './control.ts';
 import { route, uncompressible } from './claude-code.ts';
-import { openStore, requestDirectory } from './store.ts';
+import { dataRoot, openStore, requestDirectory } from './store.ts';
 import { scheduleExpiry } from './sessions.ts';
 import { defaults, type Settings } from './settings.ts';
 import { createEngine, type Body, type Turn } from './engine/host.ts';
@@ -23,7 +23,7 @@ export interface Completion {
   blocks?: number;
 }
 
-export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root?: string,
+export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root = dataRoot,
   config: Partial<Settings> | ((cwd: string, model: string) => Settings) = {}, onStop?: () => void) {
   const page = loadPage();
   const engine = createEngine();
@@ -36,8 +36,8 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
   }
   const server = createServer({ requestTimeout: 0, headersTimeout: 0, keepAliveTimeout: 0, maxHeaderSize });
   const sessions = new Map<IncomingMessage, string>();
+  const busy = (id: string) => [...sessions.values()].includes(id);
   if (typeof config === 'function') server.once('listening', () => {
-    const busy = (id: string) => [...sessions.values()].includes(id);
     server.once('close', scheduleExpiry(root, () => config('', '').sessionExpiryDays, busy, warn));
   });
   let inFlight = 0;
@@ -60,7 +60,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
   server.on('checkExpectation', (req, res) => server.emit('request', req, res));
   server.on('request', (req, res) => {
     if (stopping) return req.socket.destroy();
-    if (reserved(requestTarget(req))) return control(req, res, inFlight, shutdown, page);
+    if (reserved(requestTarget(req))) return control(req, res, inFlight, shutdown, page, { root, busy, warn });
     inFlight++;
     const time = new Date().toISOString();
     const start = performance.now();
@@ -236,7 +236,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
         }
         if (disconnected()) return;
         const live = active.get(id);
-        const entry = live?.store.reuse(body, !!lane) ? live : { store: openStore(session, agent, body, warn, root), users: 0 };
+        const entry = live?.store.reuse(body, !!lane) ? live : { store: openStore(session, agent, body, warn, root, !!lane), users: 0 };
         turn = engine.begin(key, body, entry.store, lane, project, settings);
         active.set(id, entry);
         entry.users++;

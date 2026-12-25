@@ -25,22 +25,30 @@ async function listen(server: http.Server) {
 }
 
 async function setup(t: TestContext, server?: http.Server, settings = {}) {
+  // After hooks run in order and stop at the first error. A cancelled CLI can still
+  // lock its cwd on Windows, so release the listeners before tempRoot removes it.
+  const listener = server ?? http.createServer();
+  const trap = http.createServer((_, res) => { res.end('unexpected proxy request'); });
+  t.after(() => {
+    for (const socket of [listener, trap]) {
+      socket.close();
+      socket.closeAllConnections();
+    }
+  });
   const home = tempRoot(t);
   const cwd = join(home, 'caller');
   mkdirSync(cwd);
-  const listener = server ?? http.createServer();
   const port = await listen(listener);
   if (!server) await new Promise<void>(resolve => listener.close(() => resolve()));
-  else t.after(() => { server.close(); server.closeAllConnections(); });
   const config = join(home, '.config', 'milion-context');
   mkdirSync(config, { recursive: true });
   writeFileSync(join(config, 'config.json'), JSON.stringify({ port, ...settings }));
   const data = join(home, '.local', 'share', 'milion-context');
-  const trap = http.createServer((_, res) => { res.end('unexpected proxy request'); });
+  t.signal.throwIfAborted();
   const proxy = `http://127.0.0.1:${await listen(trap)}`;
-  t.after(() => { trap.close(); trap.closeAllConnections(); });
   const browser = { BROWSER: join(home, 'missing-browser'), NODE_OPTIONS: process.env.NODE_OPTIONS };
   async function run(...args: string[]) {
+    t.signal.throwIfAborted();
     const child = spawn(process.execPath, [cli, ...args], { cwd: args[0] === 'start' ? cwd : home,
       env: { ...process.env, ...browser, USERPROFILE: home, HOME: home, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: proxy, http_proxy: proxy,
         NO_PROXY: '', no_proxy: '' } });
