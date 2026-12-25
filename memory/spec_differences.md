@@ -20,10 +20,12 @@ Scope, safety and storage choices.
 | One database for all sessions | One folder per session |
 | Optional features that are off with the user's settings | Not built, except large-result storage and image shrinking |
 | Offers `acp_cache`, a report on prompt-cache hits | Not built |
+| The page shows fold payback in dollars, a hit rate chart and a table of all folds | Payback in requests, the hit rate as a number and per request, one fold's cost with its block |
 | Offers `acp_read_original_image` even when `jimp` is missing and nothing can be shrunk | Offered only with image shrinking on |
 | `decompress` writes to any path the model names and overwrites files there | Always a new file in our own folder; the model's path only supplies the name |
 | `acp_status` names billion-context, its SQLite storage and its cache routing | Names milion-context and leaves those lines out |
 | A fold receipt calls every message that cannot be folded "unrecoverable media" and cites upstream issue numbers | Says it stays visible because folding would lose tool definitions or an attachment |
+| A fold can turn the system message that declares tools into a user message and drop the tool definitions | The message moves to the next place the API accepts, with its tools |
 | Exports a large result or an original image to a shared `retrieve/` folder | To the session's own `exports/` folder; a different file of that name is never overwritten |
 | A range restore called together with a harness tool is delivered late, in some later loop round | Not delivered, like the result of every other own tool in such a reply |
 
@@ -42,6 +44,7 @@ billion-context gets these wrong; copying it would copy the bug. When a newer ve
 | After `/compact`, a block stays when any of its messages is still present | It stays only when all of them are |
 | Overlapping requests: the reply that ends last sets the context size | Only the newest request's reply does |
 | Shrinks an image in a protected message, whose note then names a reference that cannot be read | Sent unshrunk |
+| Reports 0 tokens at the start of each reply, so Claude Code's context size drops to 0% until the reply ends | The start carries the whole context size as `input_tokens`, which the end replaces |
 
 ## About the reference
 

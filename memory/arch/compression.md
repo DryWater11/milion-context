@@ -18,8 +18,9 @@ state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists
 - **Rounds.** A reply that calls only our tools is not finished: the calls run, and the request goes upstream again with the new fold plus
   the rounds so far. A reply that also calls a harness tool goes back to the harness. After 10 rounds the reply ends with `max_tokens`,
   which Claude Code resumes from.
-- **The joined stream** has one `message_start` (usage 0, because the last round's is not known yet), renumbered blocks without our calls, and the last
-  round's `message_delta` with the merged usage.
+- **The joined stream** has one `message_start`, renumbered blocks without our calls, and the last round's `message_delta` with the merged usage.
+  The start carries the first round's whole context size in `input_tokens` and no cache counts: Claude Code shows it while the reply streams, and
+  keeps every start count that the end does not replace with a value above 0. So the end's `input_tokens` is at least 1.
 - The context size given to the kernel is the last reply's input tokens, cached ones included. When the last request got no usage report,
   it is an estimate of the body sent. A committed compress lowers it until the shorter request is sent.
 - **Committing a compress.** Only a fold that shrinks the context is committed. A kernel rejection still commits the returned state, because it
@@ -91,6 +92,8 @@ state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists
 - **The kernel never folds the first user message.** A fold that includes it reports success and leaves that text in place.
 - **billion-context replays a failed round as assistant text**, which the API rejects as a prefill (400, seen on Sonnet and Opus). The replay test's fake model
   accepts anything, so a change to the loop needs a live check.
+- **A system message is valid only after a user message and before a reply or the end.** Claude Code declares connector tools in one (`tool_addition`). When a fold
+  breaks its position, the kernel makes it a user message without the tools, so `placeTools` in `marks.ts` moves it before the kernel converts the history.
 - **Cache marks of different lifetimes have an order**: a 1-hour mark after a 5-minute one is a 400. Claude Code uses 1 hour for `main` and 5 minutes for
   `compaction`.
 - **Message IDs come from the text and its occurrence number**, so a repeated "continue" gets an old ID. One shared ID proves nothing.

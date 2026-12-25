@@ -42,7 +42,7 @@ one command connects a project, the same command disconnects it, and each sessio
 - **A launcher** (`mc claude`): the user dislikes billion-context's.
 - **HTTPS interception with a local certificate:** a base URL is enough for Claude Code.
 - **MySQL, self-update, several instances, access from other machines:** one user on one machine.
-- **Cache charts in the web UI:** not picked for the first version.
+- **A cache chart or dollar amounts in the web UI:** the session page shows the hit rate and fold payback as numbers; prices in dollars go out of date.
 
 ## Prior art
 

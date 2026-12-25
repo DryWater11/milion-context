@@ -1,6 +1,7 @@
 /**
- * @typedef {{at: number, value: number, sampleId?: string}} Sample
- * @typedef {{at: number, blocks: string[], sampleId?: string}} Fold
+ * @typedef {{at: number, value: number, sampleId?: string, hit?: number}} Sample
+ * @typedef {{at: number, blocks: string[], sampleId?: string, priced?: boolean,
+ *   payback?: {cost: number, saving: number, needed: number, after: number}}} Fold
  */
 
 /** @param {Sample | undefined} sample */
@@ -74,7 +75,7 @@ export function chart(container, select) {
     current = i;
     dot.setAttribute('cx', String(x(i)));
     dot.setAttribute('cy', String(y(sample.value)));
-    readout.textContent = `Request #${i + 1} · ${new Date(sample.at).toLocaleTimeString()} · ${sample.value.toLocaleString()} tokens`;
+    readout.textContent = `Request #${i + 1} · ${new Date(sample.at).toLocaleTimeString()} · ${sample.value.toLocaleString()} tokens${sample.hit === undefined ? '' : ` · hit rate ${sample.hit.toFixed(1)}%`}`;
     cursor.setAttribute('aria-valuenow', String(i + 1));
     cursor.setAttribute('aria-valuetext', readout.textContent);
   }

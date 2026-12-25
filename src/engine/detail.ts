@@ -1,8 +1,9 @@
 import { defaultCountTokens, resolveBlockSpan } from '#acp-kernel';
+import { cacheReport } from './cache.ts';
 import { coverage, expandStored } from './restore.ts';
 import type { Session } from './session.ts';
 
-export function savedDetail({ state, analysis, archive, contentStore }: Session, blockId?: string) {
+export function savedDetail({ state, analysis, archive, budget, contentStore }: Session, blockId?: string) {
   if (blockId) {
     const blocks = new Map(state.blocks.map(b => [b.blockId, b]));
     const root = blocks.get(blockId);
@@ -39,7 +40,7 @@ export function savedDetail({ state, analysis, archive, contentStore }: Session,
     if (order.some(id => !messages.has(id))) parts.unshift('Some original messages are missing.');
     return new TextEncoder().encode(parts.join('\n\n'));
   }
-  const { usage: samples, folds } = analysis.save();
+  const { usage: samples, folds, replies } = analysis.save();
   const ids = new Set(state.blocks.map(b => b.blockId));
   const events = folds.map(({ at, value, sampleId, blockIds }) => ({ at, value, sampleId, blocks: blockIds?.filter(id => ids.has(id)) ?? [] }));
   const legacy = folds.some(f => !f.blockIds);
@@ -55,5 +56,8 @@ export function savedDetail({ state, analysis, archive, contentStore }: Session,
       after: defaultCountTokens(b.summary), at: b.createdAt, tier: b.tier, merged: b.directBlockIds,
       ...resolveBlockSpan(b, state.messageRefs.byRaw) };
   });
-  return { samples, folds: events, blocks };
+  const report = cacheReport(replies, events.map((e, i) => ({ ...e, removed: folds[i]!.removed, summary: folds[i]!.summary })),
+    typeof budget.save().model === 'string' ? budget.save().model as string : '');
+  return { samples: samples.map(s => ({ ...s, hit: report?.hits.get(s.sampleId ?? '') })), blocks, cache: report?.totals, scale: budget.factor(),
+    folds: events.map((e, i) => ({ ...e, priced: !!folds[i]!.removed && !!e.blocks.length, payback: report?.paybacks[i] })) };
 }

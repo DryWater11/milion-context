@@ -103,13 +103,17 @@ article h1 { margin: 12px 0 4px; }
 article h1 + div, article h2 + div, [data-block] span { font-size: 13px; color: var(--soft); }
 article h2 { margin: 0 0 10px; font-size: 15px; }
 .columns:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 16px; align-items: start; }
-.sizes, .columns > :first-child, .columns > :last-child > * {
+.cache:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 16px; font-variant-numeric: tabular-nums; }
+.cache b { font-size: 22px; }
+.cache span { display: block; font-size: 13px; color: var(--soft); }
+.cache > div, .sizes, .columns > :first-child, .columns > :last-child > * {
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--card);
   margin: 0 0 12px;
 }
+.cache > div { margin: 0; }
 .columns > :last-child { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
 .columns a, [data-block] span { display: block; }
 .columns a { padding: 6px 0; }
