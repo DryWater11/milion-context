@@ -7,11 +7,12 @@ import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, globSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { withBrowser } from './browser.ts';
 import { tempRoot } from './temp.ts';
 import { status } from '../src/lifetime.ts';
 import { createProxy, type Completion } from '../src/proxy.ts';
@@ -169,9 +170,7 @@ async function serve(home: string, args: string[], log: string[]) {
   return { address, stop };
 }
 
-test('live mc on starts the proxy with project settings and mc off restores the file', async t => {
-  const home = tempRoot(t);
-  const diagnostics: string[] = [];
+async function connection(home: string, cwd: string, diagnostics: string[]) {
   const cli = join(import.meta.dirname, '..', 'src', 'cli.ts');
   const preload = join(home, 'hook home.mjs');
   const hook = { NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` };
@@ -190,22 +189,35 @@ test('live mc on starts the proxy with project settings and mc off restores the 
     port, upstreamProxy: process.env.MC_LIVE_UPSTREAM_PROXY || undefined, largeResults: false,
   }));
   const data = join(home, '.local', 'share', 'milion-context');
-  let log: string;
-  try {
-    await workspace(async cwd => {
-      const local = { ...env, HOME: home, USERPROFILE: home };
-      function mc(...args: string[]) {
-        // A different, empty home makes the preflight fail safely if the preload is ignored.
-        const childEnv = args[0] === 'config' ? { ...env, HOME: cwd, USERPROFILE: cwd, ...hook } : local;
-        const run = spawnSync(process.execPath, [cli, ...args], { cwd, env: childEnv, encoding: 'utf8' });
-        diagnostics.push(`mc ${args.join(' ')}:`, run.stdout, run.stderr);
-        if (run.error) throw run.error;
-        assert.equal(run.status, 0, `mc ${args.join(' ')} failed`);
-        return run.stdout;
-      }
-      const git = spawnSync('git', ['init'], { cwd, env: local, encoding: 'utf8' });
-      if (git.error) throw git.error;
-      assert.equal(git.status, 0, git.stderr);
+  const local = { ...env, HOME: home, USERPROFILE: home };
+  function mc(...args: string[]) {
+    // A different, empty home makes the preflight fail safely if the preload is ignored.
+    const childEnv = args[0] === 'config' ? { ...env, HOME: cwd, USERPROFILE: cwd, ...hook } : local;
+    const run = spawnSync(process.execPath, [cli, ...args], { cwd, env: childEnv, encoding: 'utf8' });
+    diagnostics.push(`mc ${args.join(' ')}:`, run.stdout, run.stderr);
+    if (run.error) throw run.error;
+    assert.equal(run.status, 0, `mc ${args.join(' ')} failed`);
+    return run.stdout;
+  }
+  const git = spawnSync('git', ['init'], { cwd, env: local, encoding: 'utf8' });
+  if (git.error) throw git.error;
+  assert.equal(git.status, 0, git.stderr);
+  assert.match(mc('config'), new RegExp(`^port: ${port}\\b`, 'm'), 'preload did not select the temporary home');
+  return { data, port, hook, mc };
+}
+
+async function proxyLog(data: string) {
+  const files = globSync('logs/*.log', { cwd: data });
+  return (await Promise.all(files.map(path => readFile(join(data, path), 'utf8')))).join('\n');
+}
+
+test('live mc on starts the proxy with project settings and mc off restores the file', async t => {
+  const home = tempRoot(t);
+  const diagnostics: string[] = [];
+  let log = '';
+  await workspace(async cwd => {
+    try {
+      const { data, port, hook, mc } = await connection(home, cwd, diagnostics);
       await mkdir(join(cwd, '.claude'));
       const settings = join(cwd, '.claude', 'settings.local.json');
       const original = Buffer.from('{\r\n\t"includeCoAuthoredBy" : false  \r\n}');
@@ -215,7 +227,6 @@ test('live mc on starts the proxy with project settings and mc off restores the 
       const word = randomBytes(12).toString('hex');
       const lines = Array.from({ length: 400 }, () => randomBytes(24).toString('hex'));
       await writeFile(file, [word, ...lines].join('\n'));
-      assert.match(mc('config'), new RegExp(`^port: ${port}\\b`, 'm'), 'preload did not select the temporary home');
       mc('on');
       assert.equal(await status(port), undefined, `port ${port} already in use before Claude`);
       try {
@@ -239,12 +250,11 @@ test('live mc on starts the proxy with project settings and mc off restores the 
         mc('stop', '--force');
         assert.equal(await status(port), undefined, `port ${port} still in use after stop`);
       }
-    });
-  } finally {
-    const files = globSync('logs/*.log', { cwd: data });
-    log = (await Promise.all(files.map(path => readFile(join(data, path), 'utf8')))).join('\n');
-    t.diagnostic([...diagnostics, 'mc log:', log].join('\n'));
-  }
+    } finally {
+      log = await proxyLog(join(home, '.local', 'share', 'milion-context')).catch(() => '');
+      t.diagnostic([...diagnostics, 'mc log:', log].join('\n'));
+    }
+  });
   const main = log.split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Completion)
     .filter(r => r.requestClass === 'main');
   assert.ok(main.length >= 2, 'expected main requests before and after Read');
@@ -253,6 +263,148 @@ test('live mc on starts the proxy with project settings and mc off restores the 
     assert.equal(r.outcome, 'complete');
   }
 });
+
+test('live page follows a session, changes its next request and deletes it', t => withBrowser(t, tab => workspace(async cwd => {
+  const diagnostics: string[] = [];
+  const home = tempRoot(t);
+  let step = 'connect';
+  let stop: (() => Promise<void>) | undefined;
+  let run: ReturnType<typeof claude> | undefined;
+  let ended = false;
+  try {
+    try {
+      const { data, port, hook, mc } = await connection(home, cwd, diagnostics);
+      const word = randomBytes(12).toString('hex');
+      const label = `Live page check ${word}`;
+      const prompt = `${label}. Run exactly two Bash commands in order, one tool call per message. `
+        + 'First run `node wait.cjs one`. Wait for it to finish, then run `node wait.cjs two`. Then reply done.';
+      await writeFile(join(cwd, 'wait.cjs'), `
+        const fs = require('node:fs');
+        const name = process.argv[2];
+        fs.writeFileSync(name + '.ready', '');
+        const timeout = setTimeout(() => process.exit(1), 45000);
+        const timer = setInterval(() => {
+          if (!fs.existsSync(name + '.go')) return;
+          clearTimeout(timeout);
+          clearInterval(timer);
+          console.log(name + ' finished');
+        }, 100);
+      `);
+      mc('on');
+      assert.equal(await status(port), undefined);
+      step = 'start';
+      stop = async () => {
+        mc('stop', '--force');
+        assert.equal(await status(port), undefined);
+      };
+      mc('start');
+      await tab.open(`http://127.0.0.1:${port}/_mc/ui`);
+      run = claude(hook, cwd, prompt, ['--no-session-persistence', '--allowedTools', 'Bash(node wait.cjs:*)'], 120_000, diagnostics);
+      void run.then(() => { ended = true; }, () => { ended = true; });
+      async function gate(name: string) {
+        while (!ended && !existsSync(join(cwd, `${name}.ready`))) await delay(100);
+        assert.ok(!ended, `Claude ended before gate ${name}`);
+      }
+      step = 'Sessions';
+      await gate('one');
+      const link = `[...document.querySelectorAll('li a')].find(a => a.innerText.startsWith('${label}'))`;
+      await tab.wait(`!!${link}`);
+      const row = String(await tab.evaluate(`${link}.closest('li').innerText`));
+      assert.ok(row.includes(basename(cwd)));
+      assert.match(row, /sonnet/i);
+      const id = String(await tab.evaluate(`${link}.hash.split('/')[1]`));
+      assert.match(id, /^[a-f0-9-]{36}$/i);
+      step = 'Session detail';
+      await tab.evaluate(`${link}.click()`);
+      const requests = `Number(document.querySelector('.chart [role=slider]')?.getAttribute('aria-valuemax'))`;
+      await tab.wait(`${requests} > 0 && [...document.querySelectorAll('.sent button.conversation')].some(b => b.innerText.includes('${word}'))`);
+      const before = Number(await tab.evaluate(requests));
+      // Only largeResults adds acp_retrieve to the tool definitions sent upstream.
+      const tools = `document.querySelector('.sent button.tools')`;
+      const definitions = `document.querySelector('article pre')?.innerText`;
+      await tab.evaluate(`${tools}.click()`);
+      await tab.wait(`${definitions}?.includes('acp_status')`);
+      assert.equal(await tab.evaluate(`${definitions}.includes('"acp_retrieve"')`), false);
+
+      step = 'Config';
+      await tab.evaluate(`document.querySelector('nav a[href="#config"]').click()`);
+      const project = JSON.stringify(basename(cwd).toLowerCase());
+      const option = `[...document.querySelectorAll('select[name=scope] option')].find(o => o.text.toLowerCase().endsWith(${project}))`;
+      await tab.wait(`!!${option}`);
+      await tab.evaluate(`{ const o = ${option}; o.selected = true; o.parentElement.dispatchEvent(new Event('change')); }`);
+      const setting = `document.querySelector('input[name=largeResults]')`;
+      const current = `${setting}?.closest('.setting').innerText`;
+      await tab.wait(`document.querySelector('main').innerText.toLowerCase().includes(${project}) && ${current}?.includes('Current: false')`);
+      await tab.evaluate(`${setting}.click(); ${setting}.nextElementSibling.click()`);
+      await tab.wait(`${current}?.includes('Current: true · Source: project')`);
+
+      step = 'Logs';
+      await tab.evaluate(`document.querySelector('nav a[href="#logs"]').click()`);
+      const logged = `document.querySelector('tbody a[href="#sessions/${id}"]')`;
+      await tab.wait(`${logged}?.innerText === '${id.slice(0, 8)}'`);
+      await tab.evaluate(`${logged}.click()`);
+      await tab.wait(`location.hash === '#sessions/${id}' && !!${tools}`);
+      step = 'Next request';
+      assert.ok(!ended && !existsSync(join(cwd, 'two.ready')));
+      await writeFile(join(cwd, 'one.go'), '');
+      await gate('two');
+      await tab.wait(`${requests} > ${before} && [...document.querySelectorAll('.sent button.result')].some(b => b.innerText.includes('one finished'))`);
+      assert.equal(await tab.evaluate(requests), before + 1);
+      await tab.evaluate(`${tools}.click()`);
+      await tab.wait(`${definitions}?.includes('"acp_retrieve"')`);
+      assert.ok(!ended);
+      await writeFile(join(cwd, 'two.go'), '');
+      step = 'Claude completion';
+      const { exitCode, result } = await run;
+      assert.equal(exitCode, 0);
+      assert.equal(result?.subtype, 'success');
+      assert.equal(result?.session_id, id);
+      const log = await proxyLog(data);
+      assert.ok(log.includes(id.slice(0, 8)) && !log.includes(id));
+
+      step = 'Delete';
+      const [folder] = globSync(`sessions/*/${id}`, { cwd: data });
+      assert.ok(folder);
+      await tab.evaluate(`document.querySelector('nav a[href="#sessions"]').click()`);
+      await tab.wait(`!!${link}`);
+      await tab.evaluate(`${link}.closest('li').querySelector('.delete').click()`);
+      await tab.wait(`document.querySelector('dialog[open]')?.innerText.includes('last hour')`);
+      await tab.evaluate(`document.querySelector('dialog[open] .delete').click()`);
+      const empty = `!${link} && document.querySelector('main').innerText.includes('No sessions.')`;
+      await tab.wait(empty);
+      assert.ok(!existsSync(join(data, folder)));
+      const polls = `performance.getEntriesByName(location.origin + '/_mc/api/sessions').length`;
+      const count = Number(await tab.evaluate(polls));
+      for (let i = 1; i <= 3; i++) {
+        await tab.wait(`${polls} >= ${count + i}`);
+        assert.equal(await tab.evaluate(empty), true);
+        assert.ok(!existsSync(join(data, folder)));
+      }
+      tab.check();
+      step = 'stop';
+      // Navigation can cancel an in-flight poll, which Chrome reports as Network.loadingFailed.
+      await tab.send('Network.disable');
+      await tab.open('about:blank');
+      await stop();
+      stop = undefined;
+    } catch (error) {
+      const [page, log] = await Promise.all([
+        tab.evaluate('document.body.innerText').catch(() => 'Browser unavailable'),
+        proxyLog(join(home, '.local', 'share', 'milion-context')).catch(() => 'Log unavailable'),
+      ]);
+      diagnostics.push(step, String(page), 'mc log:', log);
+      throw error;
+    }
+  } catch (error) {
+    if (run && !ended) {
+      await Promise.allSettled(['one', 'two'].map(name => writeFile(join(cwd, `${name}.go`), '')));
+      await run.catch(() => {});
+    }
+    await stop?.().catch(err => diagnostics.push(`Cleanup failed: ${String(err)}`));
+    t.diagnostic(diagnostics.join('\n').replace(/(https?:\/\/)[^/\s@]+@/gi, '$1[redacted]@'));
+    throw error;
+  }
+})));
 
 test('live Claude Code through mc serve', async t => {
   const proxy = process.env.MC_LIVE_UPSTREAM_PROXY;

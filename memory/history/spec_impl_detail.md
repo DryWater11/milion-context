@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-25 · P4 step 7 · Live acceptance
+
+- **Summary:** A real Claude Code session is followed in all four views while it runs, a setting changed in the page applies to its next request, and the session is deleted in the page.
+- **Changes:** `tests/live.ts` (new test; setup shared with the `mc on` test); [spec_test.md](../spec_test.md). Built by pi.
+- **Decisions:** two Bash commands wait for the test, so the checks do not depend on the model's speed. The proof that the setting applies is the tool `acp_retrieve` in the next request's tool definitions: only `largeResults` adds it.
+- **Results:** all 5 live tests pass (84 s; the two tests touched by the last fix ran again after it). typecheck 0 errors; lint 0 findings; tests 369/371, 0 failures, 2 skipped; kernel tests 1706/1706. Three review rounds; the two small findings of the last were fixed and checked without a fourth.
+- **Issues and follow-ups:** the "active now" mark is not checked live, because the session waits between requests. The user has not looked at the page yet. The crash fix on `fix/background-stderr` is to be merged together with P4.
+
 ## 2026-12-25 · P4 step 6 · Logs
 
 - **Summary:** The page shows the background proxy's log, newest first and live, for one session or only the problems, with links to the sessions.
