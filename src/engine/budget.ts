@@ -199,6 +199,8 @@ export function createBudget() {
       }
     },
     materialized() { credited = false; },
+    /** Real tokens per locally counted one; 1 until measured. */
+    factor: () => factor,
     baseline: () => measured,
     status: () => stale ? outbound : measured,
     count(body: AnthropicRequestBody, msgs = anthropicToCore(body).msgs) {

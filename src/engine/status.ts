@@ -6,6 +6,7 @@ import {
   type Config, type CoreMessage, type NudgeDecision, type StatusReportOptions,
 } from '#acp-kernel';
 import { extractSystem, type AnthropicRequestBody } from '#acp-kernel/wire';
+import { readUsage, type Reply } from './cache.ts';
 import { liveRanges } from './receipt.ts';
 import { coverage, type RestoreStats } from './restore.ts';
 
@@ -15,7 +16,8 @@ const tokens = (m: CoreMessage) => countMessageTokens(m, defaultCountTokens);
 const fmt = (n: number) => n >= 10_000 ? `${(n / 1000).toFixed(0)}K` : `${n}`;
 const clock = (ts: number) => new Date(ts).toTimeString().slice(0, 5);
 type Sample = { at: number; value: number; sampleId?: string };
-type Fold = Sample & { blockIds?: string[] };
+/** `removed` and `summary` are this fold's own tokens, scaled to what the model counts. */
+type Fold = Sample & { blockIds?: string[]; removed?: number; summary?: number };
 
 function slope(samples: Sample[], now: number) {
   const first = samples.find(s => s.at >= now - 3_600_000), last = samples.at(-1);
@@ -43,13 +45,14 @@ export function createAnalysis() {
   let start = 0, end = 0, injects = 0, commits = 0, compressed = 0, t2 = 0, interval = 0;
   let mass = 0, growth = 0, cadence = 0, other = 0;
   let usage: Sample[] = [], folds: Fold[] = [], offers: Sample[] = [], harvest: Sample[] = [];
+  let replies: Reply[] = [];
   function save() {
-    return { init, start, end, injects, commits, compressed, t2, interval, mass, growth, cadence, other, usage, folds, offers, harvest };
+    return { init, start, end, injects, commits, compressed, t2, interval, mass, growth, cadence, other, usage, folds, offers, harvest, replies };
   }
   return {
     save,
-    restore(data: ReturnType<typeof save>) {
-      ({ init, start, end, injects, commits, compressed, t2, interval, mass, growth, cadence, other, usage, folds, offers, harvest } = data);
+    restore(data: Omit<ReturnType<typeof save>, 'replies'> & { replies?: Reply[] }) {
+      ({ init, start, end, injects, commits, compressed, t2, interval, mass, growth, cadence, other, usage, folds, offers, harvest, replies = [] } = data);
     },
     observe(turn: { messages: CoreMessage[]; tokenCount: number; nudge?: NudgeDecision | null }, injected: boolean) {
       end = Date.now();
@@ -74,11 +77,17 @@ export function createAnalysis() {
       else other++;
       return sampleId;
     },
-    commit(amount: number, blockIds: string[], sampleId: string) {
+    reply(usage: Record<string, unknown>, sampleId: string) {
+      const read = readUsage(usage);
+      if (!read) return;
+      replies.push({ at: Date.now(), sampleId, ...read });
+      if (replies.length > 1200) replies.shift();
+    },
+    commit(amount: number, blockIds: string[], sampleId: string, removed: number, summary: number) {
       end = Date.now();
       commits++;
       compressed += amount;
-      folds.push({ at: end, value: compressed, blockIds, sampleId });
+      folds.push({ at: end, value: compressed, blockIds, sampleId, removed: Math.round(removed), summary: Math.round(summary) });
       if (folds.length > 500) folds.shift();
       const offer = offers.at(-1);
       if (!offer || amount <= 0 || end - offer.at > 120_000) return;

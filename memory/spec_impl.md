@@ -6,6 +6,23 @@
 
 ## History
 
+**2026-12-26 · Fix · Context size stays visible while a reply streams**
+- Claude Code's status line fell to 0% during every reply, because the proxy reported 0 tokens at its start. It now reports the context size there.
+- Checked with real Claude Code and a fake API: right during replies, and right after a fold. Tests 378/380, 0 failures, 2 skipped, kernel tests 1706/1706.
+
+**2026-12-26 · Fix · Token estimates agree with the chart**
+- "Tokens sent (estimated)" and the entry and block sizes were local counts, 1.6 to 1.7 times too low. They are now scaled by the ratio measured in each session.
+- In a real session the estimate is 9% above what Claude reported; before it was 30% below. Tests 377/379, 0 failures, 2 skipped.
+
+**2026-12-26 · Feature · Cache hit rate and fold payback on the session page**
+- The session page shows how much input came from the cache, what caused the misses, and after how many requests each fold pays for itself. It covers requests sent from now on.
+- Prices are ratios, not dollars. The cache read ratio depends on the model: folds take about twice as long to pay back on Opus 5.6 as on Opus 5.
+- Checked with a real session: each of its 7 replies was recorded. Tests 377/379, 0 failures, 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
+
+**2026-12-26 · Fix · Tools declared mid-conversation survive a fold**
+- A fold near the start of a session dropped the connector tools Claude Code declares in a system message. The message now moves to the next place the API accepts.
+- Checked in a real session: 5 of 5 tool definitions stay through two folds (0 of 5 before). Tests 371/373, 0 failures, 2 skipped.
+
 **2026-12-25 · Fix · Background proxy survives a closed stderr**
 - A kernel warning written after `mc start` had closed the proxy's stderr ended the proxy, and with it all running sessions.
 - In the background, console output now goes to the log. Tests 370/372 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
@@ -37,30 +54,6 @@
 - The start hook runs without a shell. An interrupted `mc on` can be undone.
 - Not tested here: settings files that are symbolic links. `mc on` has not been run on real settings yet.
 - Tests 253/255 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
-
-**2026-12-24 · P3 step 2 · Proxy lifetime**
-- `mc start` brings up one hidden background proxy and does nothing when it is up; `mc stop` ends it, and refuses while requests run unless forced.
-- The proxy says who it is under `/_mc/`, closed to web pages and never forwarded. The background proxy logs to daily files, kept 7 days, with shortened session IDs.
-- Not tested: the 10-second limit of `mc start`.
-- Tests 213/214 with 1 skipped, kernel tests 1706/1706, typecheck and lint clean.
-
-**2026-12-24 · P3 step 1 · Scoped config**
-- Settings come from a global and a project JSON file, also per model, resolved for every request; `mc config` shows and edits them.
-- Two projects in one proxy keep their own settings while their requests overlap. A broken file stops only the requests it applies to.
-- The working directory is read more strictly, because it now also selects the config.
-- Tests 196/197 with 1 skipped (Windows refuses to create a file link), kernel tests 1706/1706, typecheck and lint clean.
-
-**2026-12-24 · P2 step 8 · Live acceptance, M1 complete**
-- One real Claude Code session compresses, searches and decompresses through `mc serve`; after a proxy restart, `claude --resume` still sends the summary, not the file.
-- Our own failure now answers 409 with `x-should-retry: false`: after a 400, Claude Code 2.1.354 sent 12 more variants of the request.
-- The accepted differences moved from the plan to [spec_differences.md](spec_differences.md).
-- All three live tests pass; tests 181/181, kernel tests 1706/1706, typecheck and lint clean.
-
-**2026-12-24 · P2 step 7 · Image shrinking**
-- Off by default. When on, PNG, JPEG and BMP images above 1600 px or 100 KB go upstream smaller, with a note; `acp_read_original_image` returns the original.
-- `jimp` 1.6.1 is the first runtime dependency, loaded only when an image qualifies.
-- New replay case `image`, recorded from a temporary copy of billion-context. One new accepted difference: images in protected messages stay as they are.
-- Tests 181/181, kernel tests 1706/1706, typecheck and lint clean; the live compress test and a real session with shrinking on pass.
 
 ## Plans
 

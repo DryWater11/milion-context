@@ -108,6 +108,39 @@ function alignPins(body: Body, added: ReadonlySet<unknown>) {
   }
 }
 
+/**
+ * The API takes a system message only after a user message and before a reply or the end. A fold can break that, and
+ * the kernel then makes it a user message without its tool definitions. Move such a message to the next valid place.
+ */
+export function placeTools(messages: BiliMessage[]) {
+  const isSystem = (m: BiliMessage | undefined) => m?.role === 'system' && !!m.rawAnthropicMessage;
+  const declares = (m: BiliMessage) => {
+    const content = (m.rawAnthropicMessage as Message | undefined)?.content;
+    return isSystem(m) && Array.isArray(content)
+      && content.some(({ type }: { type: string }) => type === 'tool_addition' || type === 'tool_removal');
+  };
+  const follows = (m: BiliMessage | undefined) => !m || m.role !== 'assistant'
+    || !!(m.rawAnthropicBlock as { type?: string } | undefined)?.type?.endsWith('tool_result');
+  if (!messages.some(declares)) return messages;
+  const placed: BiliMessage[] = [];
+  let waiting: BiliMessage[] = [];
+  for (let i = 0; i < messages.length;) {
+    // A run of system messages is judged by what stands before and after it.
+    const run: BiliMessage[] = [];
+    while (isSystem(messages[i])) run.push(messages[i++]!);
+    const next = messages[i];
+    if (follows(placed.at(-1)) && (!next || next.role === 'assistant')) {
+      placed.push(...waiting, ...run);
+      waiting = [];
+    } else {
+      waiting.push(...run.filter(declares));
+      placed.push(...run.filter(m => !declares(m)));
+    }
+    if (next) { placed.push(next); i++; }
+  }
+  return [...placed, ...waiting];
+}
+
 /** Pass the client history to distinguish an intentional assistant prefill from a folded-away user tail. */
 export function finish(body: Body, clientMessages: readonly Message[] = [], added?: ReadonlySet<unknown>): Body {
   let messages = body.messages;

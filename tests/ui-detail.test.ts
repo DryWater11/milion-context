@@ -384,6 +384,28 @@ test('a partial archive returns surviving originals and warns, an empty one retu
   await read('review/blocks/b3/originals', 404);
 });
 
+test('cache use reaches the detail from each round, but not from a side reply', async t => {
+  const { send, replies, read } = await conversation(t);
+  const usage = (cached: number, written: number) => ({ input_tokens: 0, output_tokens: 5, cache_read_input_tokens: cached,
+    cache_creation_input_tokens: written, cache_creation: { ephemeral_5m_input_tokens: written, ephemeral_1h_input_tokens: 0 } });
+  type Cached = { cache?: { hit: number }; samples: { hit?: number }[]; folds: { payback?: { cost: number; after: number } }[] };
+  const detail = async () => JSON.parse((await read('cached')).body) as Cached;
+  replies.push({ stop_reason: 'end_turn', content: [] });
+  await send('cached', history);
+  assert.equal((await detail()).cache, undefined);
+  replies.push({ stop_reason: 'tool_use', usage: usage(80_000, 20_000), content: [{ type: 'tool_use', name: 'compress', id: 'c', input: {
+    content: 'm00002–m00003 Work\nThe user requested a count of all articles and the assistant recorded the count in the inventory.',
+  } }] }, { stop_reason: 'end_turn', content: [], usage: usage(60_000, 40_000) },
+  { stop_reason: 'end_turn', content: [], usage: usage(0, 100_000) });
+  await send('cached', history);
+  await send('cached', history, 'side_reply');
+  const { cache, samples, folds } = await detail();
+  assert.equal(cache!.hit, 70);
+  assert.deepEqual(samples.map(s => s.hit), [undefined, 70, undefined]);
+  assert.equal(folds[0]!.payback!.after, 1);
+  assert.ok(folds[0]!.payback!.cost > 40_000);
+});
+
 test('a rewrite links both saved folds to the same block', async t => {
   const { root, read } = await setup(t);
   const messages = Array.from({ length: 21 }, (_, i) => ({

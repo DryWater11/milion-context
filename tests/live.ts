@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, globSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -464,7 +464,8 @@ test('live compress in auto mode', async t => {
     if (args[2]) sent.push(args[2].toString());
     return upstream.request(...args);
   } };
-  const mc = createProxy(recorded, info => log.push(info), message => diagnostics.push(message), tempRoot(t));
+  const home = tempRoot(t);
+  const mc = createProxy(recorded, info => log.push(info), message => diagnostics.push(message), home);
   // Sits between Claude Code and the proxy to see the replies as Claude Code gets them.
   const tap = http.createServer((req, res) => {
     const { port } = mc.address() as AddressInfo;
@@ -487,6 +488,21 @@ test('live compress in auto mode', async t => {
     const main = log.filter(r => r.requestClass === 'main');
     assert.ok(main.every(r => r.status === 200 && r.outcome === 'complete'));
     assert.ok(main.some(r => r.blocks), 'nothing was compressed');
+    const states = globSync(join(home, 'sessions', '*', '*', 'state.json'));
+    const { analysis } = JSON.parse(await readFile(states[0]!, 'utf8')) as Snapshot;
+    t.diagnostic(JSON.stringify([analysis.replies, analysis.folds]));
+    assert.equal(analysis.replies.length, main.reduce((n, r) => n + r.rounds!, 0));
+    assert.ok(analysis.replies.some(r => r.cached > 0), 'no cache read was recorded');
+    assert.ok(analysis.replies.every(r => r.cached <= r.input && r.paid >= r.input - r.cached));
+    assert.ok(analysis.folds.every(f => f.removed! > f.summary!));
+    // The page's estimate must be close to what Claude reported for the same request.
+    const id = basename(dirname(states[0]!));
+    const read = async (path: string) => await (await fetch(`http://127.0.0.1:${(mc.address() as AddressInfo).port}/_mc/api/sessions/${id}${path}`,
+      { headers: { 'X-MC-Control': '1', 'Sec-Fetch-Site': 'same-origin' } })).json() as { scale: number; entries: { tokens: number }[] };
+    const { scale } = await read(''), { entries } = await read('/sent/context');
+    const estimate = scale * entries.reduce((n, e) => n + e.tokens, 0), reported = analysis.replies.at(-1)!.input;
+    t.diagnostic(`estimate ${estimate}, reported ${reported}, scale ${scale}`);
+    assert.ok(Math.abs(estimate / reported - 1) < 0.15, `${estimate} is not close to ${reported}`);
     const joined = replies.filter((_, i) => main[i]!.rounds! > 1);
     assert.ok(joined.length, 'no joined reply');
     // The review of each harness call must arrive on the joined reply under the call's own ID.

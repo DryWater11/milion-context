@@ -66,7 +66,7 @@ export async function relayStream({ turn, send, write }: Exchange, first: Incomi
   for (let round = 1; ; round++) {
     const result = await readRound(reply, round);
     if (!result) return round;
-    turn.usage(contextTokens(result.usage));
+    turn.usage(contextTokens(result.usage), result.usage);
     // A reply cut off by a limit may hold half a call: it ends here, for the harness to resume.
     const outcomes = result.stop === 'tool_use' ? turn.run(result.calls) : [];
     const { lines, stuck } = turn.feedback(outcomes);
@@ -83,7 +83,9 @@ export async function relayStream({ turn, send, write }: Exchange, first: Incomi
     if (!outcomes.length || result.harness.length || stuck || round === maxRounds) {
       const stop = outcomes.length && !result.harness.length ? 'max_tokens' : result.stop;
       const { terminal } = result;
-      await write(frame({ ...terminal!, delta: { ...terminal!.delta, stop_reason: stop }, usage: result.usage }));
+      // At least 1, or the size sent at the start would stay and be added to the cache counts.
+      const usage = contextTokens(result.usage) ? { ...result.usage, input_tokens: result.usage.input_tokens || 1 } : result.usage;
+      await write(frame({ ...terminal!, delta: { ...terminal!.delta, stop_reason: stop }, usage }));
       await write(frame({ type: 'message_stop' }));
       return round;
     }
@@ -110,8 +112,9 @@ export async function relayStream({ turn, send, write }: Exchange, first: Incomi
       switch (event.type) {
         case 'message_start':
           mergeUsage(result.usage, event.message?.usage as Json);
-          // The start of a joined reply cannot know the last round's usage, so only the end reports it.
-          if (round === 1) await write(frame({ ...event, message: { ...event.message, usage: { input_tokens: 0, output_tokens: 0 } } }));
+          // Claude Code shows these counts until the end replaces them. A fold in this reply makes the cache counts wrong, and
+          // it keeps a start count whose end is 0: so the whole size goes into the one count that the end always replaces.
+          if (round === 1) await write(frame({ ...event, message: { ...event.message, usage: { input_tokens: contextTokens(result.usage), output_tokens: 0 } } }));
           continue;
         case 'content_block_start': {
           const block = { ...event.content_block! };
@@ -180,7 +183,7 @@ export async function relayMessage({ turn, send }: Omit<Exchange, 'write'>, firs
   const content: Block[] = [];
   for (let round = 1; ; round++) {
     const message = JSON.parse(await text(reply)) as Json & { content: Block[]; usage?: Json };
-    turn.usage(contextTokens(message.usage ?? {}));
+    turn.usage(contextTokens(message.usage ?? {}), message.usage);
     const own = message.content.filter(block => block.type === 'tool_use' && turn.isOwnTool(block.name));
     content.push(...message.content.filter(block => block.type !== 'tool_use'));
     const outcomes = message.stop_reason === 'tool_use'

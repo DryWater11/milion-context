@@ -14,9 +14,10 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 | Proxy lifetime and logs, `tests/lifetime.test.ts` | 17 | `npm test` | Real background proxies, temporary home, free ports |
 | `mc on` and `mc off`, `tests/connect.test.ts` | 41 | `npm test` | Real CLI, temporary home; one test needs the right to create file links |
 | `mc status`, `tests/status.test.ts` | 38 | `npm test` | Real CLI, temporary home, real and fake proxies |
-| Compression, `tests/compress.test.ts` | 21 | `npm test` | Scripted fake model |
+| Compression, `tests/compress.test.ts` | 22 | `npm test` | Scripted fake model |
 | Other tools and text filter, `tests/tools.test.ts`, `filter` | 9, 13 | `npm test` | The engine directly |
-| Request parts, `tests/requests.test.ts`, `budget`, `marks`, `receipts` | 10, 9, 9, 7 | `npm test` | The engine's modules |
+| Request parts, `tests/requests.test.ts`, `budget`, `marks`, `receipts` | 11, 9, 9, 7 | `npm test` | The engine's modules |
+| Cache arithmetic, `tests/cache.test.ts` | 4 | `npm test` | Invented replies and folds |
 | `mc sessions` and expiry, `tests/session-commands.test.ts` | 11 | `npm test` | Real CLI beside a proxy, temporary home; searches the data folder for a deleted ID |
 | Session folders, `tests/sessions.test.ts` | 34 | `npm test` | Through the proxy, in a temporary folder |
 | Large-result storage, `tests/large-results.test.ts` | 13 | `npm test` | Through the proxy, switched on |
@@ -33,7 +34,7 @@ The skills carry their own tests, which `npm test` does not run: `.claude/skills
 
 ## Gated / slow suites
 
-`npm run test:live` (`tests/live.ts`, about a minute): Sonnet sessions of the installed Claude Code: the daily path (`mc on`, start hook, project setting, `mc off`), streaming, a tool, a subagent, auto mode, a compression, the web page during a session, and
+`npm run test:live` (`tests/live.ts`, about a minute): Sonnet sessions of the installed Claude Code: the daily path (`mc on`, start hook, project setting, `mc off`), streaming, a tool, a subagent, auto mode, a compression with its recorded cache use and token estimate, the web page during a session, and
 one session across a proxy restart, `claude --resume` and a damaged state file. It
 spends the user's quota, so it runs only when asked. Set `MC_LIVE_UPSTREAM_PROXY=http://127.0.0.1:10808` first; unset means direct.
 
@@ -53,3 +54,5 @@ needs a row in [spec_differences.md](spec_differences.md) and a named entry in t
 
 1. Writing through a symbolic link (`mc config`, `mc on`) is not tested on the user's machine: Windows refuses to create file links there (`EPERM`).
 2. The 10-second limit of `mc start` is not tested.
+3. `tests/config.test.ts` can fail under load with `Cannot destructure property 'socket' of 'parser.deref(...)' as it is undefined.` (seen once, 2026-12-26; four runs after it passed). Likely cause: the two "stalled" tests mock `setTimeout` while Node's `fetch` has a timer running. Not fixed.
+4. Under heavy load `tests/config.test.ts` and `the page lists agent activity and deletes only by full ID, with confirmation for recent use` in `tests/session-commands.test.ts` failed once (2026-12-26, five other test and Claude Code runs beside them); the full run after it passed. The second got the project's folder name instead of its path. Cause not looked for.

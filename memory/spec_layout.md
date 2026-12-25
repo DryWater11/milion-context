@@ -13,6 +13,7 @@ renamed.
 | `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine` | [compression.md](arch/compression.md) |
 | `src/engine/inject.ts` | The prompt, the tool list and the nudges added to a request | `inject`, `createNudge`, `isOwnTool` | [compression.md](arch/compression.md) |
 | `src/engine/budget.ts` | The context size given to the kernel: reported usage or an estimate | `createBudget` | [compression.md](arch/compression.md) |
+| `src/engine/cache.ts` | Cache use per reply, the split of misses and fold payback | `readUsage`, `cacheReport` | [web-ui.md](arch/web-ui.md) |
 | `src/engine/marks.ts` | Keeps cache marks stable and within the limit of 4 | `createMarks` | [compression.md](arch/compression.md) |
 | `src/engine/receipt.ts` | What the model reads after a `compress`; repeat history and breaker | `createReceipts` | [compression.md](arch/compression.md) |
 | `src/engine/restore.ts` | `decompress`, search and image recovery from stored originals | `createArchive`, `capture` | [compression.md](arch/compression.md) |

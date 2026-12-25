@@ -7,6 +7,38 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · Fix · Context size stays visible while a reply streams
+
+- **Summary:** Claude Code's context size no longer falls to 0 while a reply streams (feedback 5 in `vision_user.md`).
+- **Changes:** `src/loop.ts`, `tests/compress.test.ts`; [compression.md](../arch/compression.md), [spec_differences.md](../spec_differences.md), [spec_test.md](../spec_test.md). Built on `worktree-fix-tool-additions`. Outside the repository, the user's status line script now shows context tokens, cache hit rate and session quota.
+- **Decisions:** the start carries the whole size as `input_tokens`. Passing on the real start counts was tried and is wrong: after a fold Claude Code kept the start's cache reads and showed 14% instead of 4%. The end's `input_tokens` is at least 1, because Claude Code ignores a 0 there. The status line script reads the hit rate of a running reply from the transcript, because Claude Code does not call the script after every reply.
+- **Results:** real Claude Code against a fake API: 0%, 0%, 4% before; 8%, 10%, then 4% after a fold now. typecheck 0 errors; lint 0 findings; tests 378/380, 0 failures, 2 skipped; kernel tests 1706/1706; the live test `live compress in auto mode` passes.
+- **Issues and follow-ups:** a reply stopped midway probably keeps the start's count, so Claude Code's own cost estimate for it can be too high. An earlier full run under heavy load had two failures, see the coverage gaps in [spec_test.md](../spec_test.md). The other live tests were not run.
+
+## 2026-12-26 · Fix · Token estimates agree with the chart
+
+- **Summary:** The token sizes on the session page now roughly agree with the chart (feedback 4 in `vision_user.md`).
+- **Changes:** `src/engine/detail.ts`, `src/ui/detail.js`, `tests/ui.test.ts`, `tests/live.ts`; [web-ui.md](../arch/web-ui.md), [spec_test.md](../spec_test.md). Built on `worktree-fix-tool-additions`.
+- **Decisions:** the page scales with `budget.factor`, which the session already measures and saves, so old sessions are corrected too. The parts are rounded first and then added, so the legend matches the total. What the model reads (`acp_status`, receipts) stays unscaled, as in billion-context.
+- **Results:** cause: the chart shows Claude's reported tokens, the rest the kernel's `defaultCountTokens`. Measured ratios in four saved sessions: 1.60, 1.62, 1.63, 1.70. Real session: estimate 31,583, reported 29,028, unscaled 20,236; the live test now allows 15%. typecheck 0 errors; lint 0 findings; tests 377/379, 0 failures, 2 skipped; kernel tests 1706/1706; the live test `live compress in auto mode` passes.
+- **Issues and follow-ups:** one ratio serves all kinds of content, so single entries can be further off than the total. Images count as their short placeholder. The ratio is 1 until two replies are measured. The other live tests were not run.
+
+## 2026-12-26 · Feature · Cache hit rate and fold payback on the session page
+
+- **Summary:** The session page shows the cache hit rate, the causes of misses and when folds pay back (feedback 3 in `vision_user.md`).
+- **Changes:** new `src/engine/cache.ts`, `tests/cache.test.ts`; `src/loop.ts`, `src/engine/host.ts`, `src/engine/status.ts`, `src/engine/budget.ts`, `src/engine/detail.ts`, `src/ui/detail.js`, `src/ui/chart.js`, `src/ui/style.css`, `tests/ui-detail.test.ts`, `tests/ui.test.ts`, `tests/live.ts`; new `docs/how-it-works.md` (feedback 2); [web-ui.md](../arch/web-ui.md), [vision.md](../vision.md), [spec_differences.md](../spec_differences.md), [spec_layout.md](../spec_layout.md), [spec_test.md](../spec_test.md). Built on `worktree-fix-tool-additions`.
+- **Decisions:** the kernel's `buildCacheReport` does the arithmetic. No dollar amounts, chart or table of all folds. Its default prices do not fit Claude: the write price comes from the replies, the read price from a small table of models (Anthropic's price list, 2026-12-26), output is 5×. Fold sizes are scaled to real tokens, because local counts are 1.6 to 1.7 times too low. A fold no reply has used counts as open; the kernel would call it paid back.
+- **Results:** a real Claude Code session with one fold recorded all 7 of its replies with cache reads and one-hour cache writes. typecheck 0 errors; lint 0 findings; tests 377/379, 0 failures, 2 skipped; kernel tests 1706/1706; the live test `live compress in auto mode` passes. Screenshots checked at 1200 and 400 px.
+- **Issues and follow-ups:** the other live tests were not run. Saved sessions have no cache data for past requests. If the cache expires within four requests after a fold and before a mostly cached reply, the kernel counts that miss as the fold's. The read price table needs a check for each new model. One of two full test runs on the finished code failed in `tests/config.test.ts`, which this change does not touch; see the last item of the coverage gaps in [spec_test.md](../spec_test.md).
+
+## 2026-12-26 · Fix · Tools declared mid-conversation survive a fold
+
+- **Summary:** After a fold near the start of a session the model lost the connector tools (Claude Docs, Context7). They now stay.
+- **Changes:** `placeTools` in `src/engine/marks.ts`, called in `src/engine/host.ts`; `tests/requests.test.ts`; [compression.md](../arch/compression.md), [spec_differences.md](../spec_differences.md), [spec_test.md](../spec_test.md). Built on `worktree-fix-tool-additions`.
+- **Decisions:** the message moves to the next valid place instead of being copied into `tools`, which would change the cached start of the request. Only messages that declare or remove tools move; plain system text still becomes a user message, as in billion-context. The kernel stays unchanged.
+- **Results:** cause: Claude Code declares connector tools in a system message after the first prompt; a fold of the reply behind it put the summary there, and the kernel's `healIllegalSystemPositions` then removed the definitions. Seen in a real Claude Code session: 5 definitions before the fold, 0 after. With the fix all 5 stay through two folds, and every request got a 200. The model called a connector tool named in the prompt after the fold both with and without the fix, so that call proves nothing. The new test tries 39 fold ranges in 4 layouts. typecheck 0 errors; lint 0 findings; tests 371/373, 0 failures, 2 skipped; kernel tests 1706/1706; the live test `live compress in auto mode` passes.
+- **Issues and follow-ups:** the real sessions ran from a temporary script, so no live test covers connector tools. The other live tests were not run.
+
 ## 2026-12-25 · Fix · Background proxy survives a closed stderr
 
 - **Summary:** The background proxy no longer ends when something writes to its stderr after `mc start` has returned.

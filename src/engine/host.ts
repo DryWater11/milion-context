@@ -11,7 +11,7 @@ import { compacted, fingerprint, lateMarkers, markers, strip } from './markers.t
 import { defaults } from '../settings.ts';
 import { noOp, receipt, recovery } from './receipt.ts';
 import { inject, isOwnTool } from './inject.ts';
-import { finish } from './marks.ts';
+import { finish, placeTools } from './marks.ts';
 import { adopt, compact, history } from './adoption.ts';
 import { keepContent, newSession, snapshot, type Session, type Store } from './session.ts';
 
@@ -203,7 +203,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const marks = current.mark(original, turn.messages, cacheControls, common.system);
     const added = new Set<unknown>();
     for (const [id, mark] of marks.cacheControls) if (!cacheControls.has(id)) added.add(mark);
-    const render = (view: BiliMessage[]) => wire.render(project ? project(view, current.state.messageRefs.byRaw) : view, marks.cacheControls, current.state, content());
+    const render = (view: BiliMessage[]) => wire.render(placeTools(project ? project(view, current.state.messageRefs.byRaw) : view), marks.cacheControls, current.state, content());
     const messages = render(turn.messages);
     const outbound = nudge.append(messages, turn, config, current.held, images);
     const body = finish({ ...common, system: marks.system, messages: outbound }, original.messages, added);
@@ -301,7 +301,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
         const created = state.blocks.filter(b => !prior.has(b.blockId)).map(b => b.blockId);
         keepContent(current, storeCoveredOriginals(current.contentStore!, msgs, state, created, defaultCountTokens));
       }
-      current.analysis.commit(result.tokensCompressed, touched, sampleId);
+      current.analysis.commit(result.tokensCompressed, touched, sampleId, replaced * budget.factor(), cost * budget.factor());
       current.state = state;
       receipts.success(result.tokensCompressed - cost);
       budget.credit(result.tokensCompressed);
@@ -369,8 +369,10 @@ export function createEngine(write: Write = () => { throw new Error('No export w
         send = budget.sent(next, true);
         return next;
       },
-      usage(tokens: number) {
+      usage(tokens: number, usage: Record<string, unknown> = {}) {
         current.held = false; // A successful reply need not report usage.
+        // A side reply or a foreign history would look like a fold or an expired cache.
+        if (member && !lane) current.analysis.reply(usage, sampleId);
         if (member && budget.usage(tokens, send)) current.measuredAt = Date.now();
       },
       blocks: () => activeBlocks(current.state).length,

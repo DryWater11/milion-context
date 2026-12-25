@@ -162,6 +162,26 @@ test('a compress call is answered inside one joined stream', async t => {
   assert.deepEqual(logs.map(l => [l.outcome, l.rounds, l.blocks]), [['complete', 2, 1], ['complete', 1, 1]]);
 });
 
+test('a reply starts with its context size, and its end replaces that after a fold', async t => {
+  const reply = (block: Json[], stop: string, usage: Json) => events(
+    { type: 'message_start', message: { id: 'msg_1', role: 'assistant', content: [], usage: { ...usage, output_tokens: 1 } } },
+    { type: 'content_block_start', index: 0, content_block: block[0]! },
+    ...block.slice(1).map(delta => ({ type: 'content_block_delta', index: 0, delta })),
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 9 } },
+    { type: 'message_stop' },
+  );
+  const { send } = await setup(t, [
+    sse(reply(call('c', 'compress', fold), 'tool_use', { input_tokens: 3, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 97 })),
+    sse(reply(textBlock('ok'), 'end_turn', { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 40_000 })),
+  ]);
+  const { frames } = await send();
+  // Claude Code keeps every start count that the end does not replace with a value above 0.
+  assert.deepEqual((frames.find(f => f.type === 'message_start')!.message as Json).usage, { input_tokens: 100_100, output_tokens: 0 });
+  assert.deepEqual(frames.find(f => f.type === 'message_delta')!.usage,
+    { input_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 40_000, output_tokens: 9 });
+});
+
 test('sessions and subagents do not share compression', async t => {
   const done = sse(stream([textBlock('ok')], 'end_turn'));
   const { send, seen } = await setup(t, [sse(stream([call('c', 'compress', fold)], 'tool_use')), done, done, done]);

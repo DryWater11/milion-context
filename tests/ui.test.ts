@@ -665,6 +665,41 @@ test('sent context keeps a selection across new rounds, not at a reused index', 
   store.save(data);
   await refresh('entries.splice(4, 1)');
   await tab.wait(`document.activeElement.closest('details[open]') && ${kept}`);
+  // Local counts are too low: every size on the page uses the session's measured ratio.
+  data.state.blocks[2]!.active = true;
+  data.budget.factor = 1.5;
+  store.save(data);
+  await refresh(`entries = previous.slice(0, 6).filter(e => e.key !== 'new').concat({kind:'block', key:'b', tokens:40, block:'b3'})`);
+  await tab.wait(`!${text}.includes('4,000 → ') && ${text}.includes('6,000 → ')`);
+  await tab.wait(`${text}.includes('256 of ') && ${text}.includes('System prompt 30') && ${text}.includes('Tool definitions 45')`);
+  await tab.evaluate(`${rows}[1].click()`);
+  await tab.wait(`${text}.includes('45 tokens (estimated)')`);
+}));
+
+test('session detail shows the cache hit rate and when a fold pays back', t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  const { store, data } = mergedSession(root);
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  await tab.send('Emulation.setDeviceMetricsOverride', { width: 400, height: 640, deviceScaleFactor: 1, mobile: false });
+  await tab.open(new URL('/_mc/ui#sessions/review', await listen(server)).href);
+  const text = `document.querySelector('main').innerText`;
+  const refresh = () => tab.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await tab.wait(`${text}.includes('No cache data yet')`);
+  const { usage, folds } = data.analysis;
+  usage.forEach((sample, i) => { sample.sampleId = `s${i}`; });
+  Object.assign(folds[1]!, { sampleId: 's1', blockIds: ['b3'], removed: 50_000, summary: 2000 });
+  const reply = (i: number, input: number, cached: number) => ({ at: usage[i]!.at, sampleId: `s${i}`, input, cached, paid: (input - cached) * 1.25 });
+  data.analysis.replies = [reply(0, 100_000, 0), reply(1, 110_000, 100_000)];
+  store.save(data);
+  await refresh();
+  await tab.wait(`${text}.includes('47.6%') && ${text}.includes('b3: the next reply shows its cost')`);
+  data.analysis.replies.push(reply(2, 62_000, 20_000));
+  store.save(data);
+  await refresh();
+  await tab.wait(`${text}.includes('0 of 1 fold paid back') && ${text}.includes('b3: about 11 requests to go')`);
+  await tab.wait(`${text}.includes('Pays back after 12 requests, 1 so far') && ${text}.includes('hit rate 32.3%')`);
+  assert.equal(await tab.evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
 }));
 
 test('session detail keeps the selected fold, originals and zoom across saves', t => withBrowser(t, async tab => {

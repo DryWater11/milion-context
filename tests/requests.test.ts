@@ -56,6 +56,44 @@ test('raw marks displace automatic and retained pins across serialized requests'
     { role: 'assistant', content: 'answer' }], 4);
 });
 
+test('tools declared in the middle of a conversation survive every fold around them', () => {
+  const declare = (name: string) => ({ role: 'system', content: [{ type: 'text', text: 'More tools.' },
+    { type: 'tool_addition', tool: { type: 'tool_definition', definition: { name, input_schema: { type: 'object' } } } }] });
+  const user = (i: number) => ({ role: 'user', content: 'x'.repeat(6000) + i });
+  const reply = (i: number) => ({ role: 'assistant', content: 'y'.repeat(6000) + i });
+  const rest = Array.from({ length: 18 }, (_, i) => i % 2 ? reply(i + 10) : user(i + 10));
+  const early = declare('early'), late = declare('late');
+  const note = { role: 'system', content: 'A plain note.' };
+  const layouts = [
+    [user(0), early, reply(1), ...rest],
+    [user(0), reply(1), user(2), early, reply(3), ...rest],
+    [user(0), early, reply(1), user(2), late, reply(3), ...rest],
+    [user(0), early, note, reply(1), ...rest],
+  ];
+  for (const [i, messages] of layouts.entries()) {
+    const declared = messages.filter(m => m === early || m === late);
+    for (let start = 1; start <= 6; start++) for (let end = start; end <= 9; end++) {
+      const engine = createEngine();
+      const turn = engine.begin('one', { messages } as Body);
+      assert.deepEqual(turn.body.messages.filter(m => m.role === 'system').length, messages.filter(m => m.role === 'system').length);
+      const content = `m0000${start}–m0000${end}\nCompleted the work and recorded all the important details in the report.`;
+      const call = { id: 'c', name: 'compress', json: JSON.stringify({ content }) };
+      const results = turn.run([call]);
+      const next = turn.next([{ type: 'tool_use', name: call.name, id: call.id, input: {} }], results);
+      for (const { messages: sent } of [next, engine.begin('one', { messages } as Body).body]) {
+        const where = `layout ${i}, m${start} to m${end}`;
+        assert.deepEqual(sent.filter(m => JSON.stringify(m).includes('tool_addition')), declared, where);
+        // The API takes a system message only after a user message and before a reply or the end.
+        for (const [at, m] of sent.entries()) {
+          if (m.role !== 'system') continue;
+          assert.equal(sent.slice(0, at).findLast(other => other.role !== 'system')?.role, 'user', where);
+          assert.notEqual(sent.slice(at).find(other => other.role !== 'system')?.role, 'user', where);
+        }
+      }
+    }
+  }
+});
+
 test('a sent nudge counts toward the following estimate when no usage arrives', () => {
   const engine = createEngine();
   const messages: Body['messages'] = Array.from({ length: 45 }, (_, i) => ({

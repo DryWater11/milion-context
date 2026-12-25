@@ -5,7 +5,8 @@ import { chart } from './chart.js';
  * @typedef {{id:string, topic?:string, summary:string, active:boolean, before:number, after:number, at:number,
  *   tier:number, startRef?:string, endRef?:string, merged:string[]}} Block
  * @typedef {import('./app.js').Session & {version:string, created?:string, error?:string, blocks:Block[], modelContextLimit:number,
- *   maxContextPercent:number, samples:import('./chart.js').Sample[], folds:import('./chart.js').Fold[]}} Detail
+ *   maxContextPercent:number, samples:import('./chart.js').Sample[], folds:import('./chart.js').Fold[],
+ *   cache?:{hit:number, fresh:number, folds:number, other:number}, scale?:number}} Detail
  * @typedef {{kind:'system'|'tools'|'block'|'result'|'conversation'|'call', role:string, ref?:string, tool?:string,
  *   block?:string, tokens:number, preview:string, key:string}} Entry
  * @typedef {{version:string, entries:Entry[]}} Context
@@ -28,9 +29,34 @@ function label(entry) {
   return [role, action, tool].filter(Boolean).join(' · ');
 }
 
-/** @param {Block} b */
-function tokens(b) {
-  return `${b.before.toLocaleString()} → ${b.after.toLocaleString()} tokens`;
+/** Sizes are counted locally; `scale` is the session's measured ratio of real to local tokens. @param {Block} b @param {number} [scale] */
+function tokens(b, scale = 1) {
+  return `${Math.round(b.before * scale).toLocaleString()} → ${Math.round(b.after * scale).toLocaleString()} tokens`;
+}
+
+/** @param {number} n */
+const requests = n => `${n.toLocaleString()} request${n === 1 ? '' : 's'}`;
+
+/** @param {string} name @param {string} value @param {string[]} lines */
+function tile(name, value, lines) {
+  const node = element('div');
+  node.append(element('h2', name), element('b', value), ...lines.map(line => element('span', line)));
+  return node;
+}
+
+/** @param {Detail} data */
+function cacheTiles({ cache, folds }) {
+  if (!cache) return [tile('Cache hit rate', '—', ['No cache data yet. It starts with the next request.'])];
+  const priced = folds.filter(f => f.priced);
+  const paid = priced.filter(f => f.payback && f.payback.after >= f.payback.needed).length;
+  const open = priced.filter(f => !f.payback || f.payback.after < f.payback.needed).slice(-3).map(({ blocks, payback: p }) =>
+    `${blocks.join(', ')}: ${p ? `about ${requests(p.needed - p.after)} to go` : 'the next reply shows its cost'}`);
+  return [
+    tile('Cache hit rate', `${cache.hit.toFixed(1)}%`, [`New content ${cache.fresh.toFixed(1)}%`,
+      `Cached again after folds ${cache.folds.toFixed(1)}%`, `Other misses, such as an expired cache ${cache.other.toFixed(1)}%`]),
+    priced.length ? tile('Fold payback', `${paid} of ${priced.length} ${priced.length === 1 ? 'fold' : 'folds'} paid back`, open)
+      : tile('Fold payback', '—', ['No measured folds yet.']),
+  ];
 }
 
 /** @param {HTMLElement} section @param {string} id @param {string | undefined} agent @param {string} back */
@@ -50,23 +76,26 @@ export function detail(section, id, agent, back) {
   const loading = element('p', 'Loading session…');
   const notice = element('p');
   notice.role = 'alert';
+  const cache = element('div');
+  cache.className = 'cache';
   const plot = element('div');
   const sizes = element('div');
   sizes.className = 'sizes';
   const columns = element('div');
-  sizes.hidden = plot.hidden = columns.hidden = true;
+  sizes.hidden = cache.hidden = plot.hidden = columns.hidden = true;
   columns.className = 'columns';
   const list = element('div');
   const side = element('div');
   const selected = element('div');
   const heading = element('h2');
   const info = element('div');
+  const payback = element('div');
   const merged = element('div');
   const rewritten = element('p', 'This block was rewritten after it was sent.');
   const summary = element('pre');
   const show = element('button');
   const original = element('pre');
-  selected.append(heading, info, merged, rewritten, summary, show, original);
+  selected.append(heading, info, payback, merged, rewritten, summary, show, original);
   const pending = element('div');
   const agents = element('div');
   const old = element('details');
@@ -77,7 +106,7 @@ export function detail(section, id, agent, back) {
   columns.append(list, side);
   const logs = element('a', 'View logs');
   logs.href = `#logs?session=${id.slice(0, 8)}`;
-  page.append(link, ' · ', logs, remove, title, meta, loading, notice, plot, sizes, columns);
+  page.append(link, ' · ', logs, remove, title, meta, loading, notice, cache, plot, sizes, columns);
   section.after(page);
   window.scrollTo(0, 0);
   const update = chart(plot, pickBlock);
@@ -127,10 +156,13 @@ export function detail(section, id, agent, back) {
     selected.hidden = !key;
     show.hidden = !b;
     merged.replaceChildren();
+    payback.textContent = '';
     if (b) {
       heading.textContent = `${b.id} · ${b.topic || 'Untitled'}`;
       const range = b.startRef ? `${b.startRef}–${b.endRef}` : 'Unknown range';
-      info.textContent = `${b.active ? 'Active' : 'Inactive'} · Tier ${b.tier} · ${range} · ${tokens(b)} · ${new Date(b.at).toLocaleString()}`;
+      info.textContent = `${b.active ? 'Active' : 'Inactive'} · Tier ${b.tier} · ${range} · ${tokens(b, data?.scale)} · ${new Date(b.at).toLocaleString()}`;
+      const cost = data?.folds.findLast(f => f.blocks.includes(b.id))?.payback;
+      if (cost) payback.textContent = `This fold cost as much as ${cost.cost.toLocaleString()} input tokens and saves ${cost.saving.toLocaleString()} per request. Pays back after ${requests(cost.needed)}, ${cost.after.toLocaleString()} so far.`;
       if (b.merged.length) merged.append('Merged from: ');
       for (const other of b.merged) {
         const button = element('button', other);
@@ -148,7 +180,7 @@ export function detail(section, id, agent, back) {
       return;
     } else {
       heading.textContent = [entry.ref, entry.block, label(entry)].filter(Boolean).join(' · ');
-      info.textContent = `${entry.tokens.toLocaleString()} tokens (estimated)`;
+      info.textContent = `${Math.round(entry.tokens * (data?.scale ?? 1)).toLocaleString()} tokens (estimated)`;
     }
     if (loaded) return;
     request = new AbortController();
@@ -195,7 +227,7 @@ export function detail(section, id, agent, back) {
       if (signal.aborted) return;
       if (response.status === 404) {
         notice.textContent = 'This session no longer exists.';
-        remove.hidden = columns.hidden = plot.hidden = sizes.hidden = true;
+        remove.hidden = columns.hidden = cache.hidden = plot.hidden = sizes.hidden = true;
         data = undefined;
         context = { version: '', entries: [] };
         pick('');
@@ -222,7 +254,8 @@ export function detail(section, id, agent, back) {
         meta.textContent = `${path} · ${next.project} · ${next.model || 'Unknown model'} · Last used ${new Date(next.lastUse).toLocaleString()} · ${size(next.size)}`;
         remove.hidden = !!agent;
         remove.onclick = () => ask(page, next, () => { location.hash = back; });
-        plot.hidden = columns.hidden = false;
+        cache.hidden = plot.hidden = columns.hidden = false;
+        cache.replaceChildren(...cacheTiles(next));
         update(next.samples, next.folds, next.modelContextLimit, next.maxContextPercent);
         agents.replaceChildren(element('h2', 'Subagents'));
         agents.hidden = !next.agents.length;
@@ -250,7 +283,7 @@ export function detail(section, id, agent, back) {
         button.dataset.key = `block-${b.id}`;
         rows.set(button.dataset.key, button);
         button.setAttribute('aria-pressed', 'false');
-        button.append(element('b', `${b.id} · ${b.topic || 'Untitled'}`), element('span', `${b.active ? 'Active' : 'Inactive'} · ${tokens(b)}`));
+        button.append(element('b', `${b.id} · ${b.topic || 'Untitled'}`), element('span', `${b.active ? 'Active' : 'Inactive'} · ${tokens(b, next.scale)}`));
         button.onclick = () => pickBlock(b.id);
         const section = b.active ? (context.version ? pending : list) : inactive;
         section.append(button);
@@ -261,12 +294,13 @@ export function detail(section, id, agent, back) {
       toggle.textContent = `Inactive blocks (${inactive.childElementCount})`;
       if (context.version) {
         const sums = { system: 0, tools: 0, block: 0, result: 0, conversation: 0, free: 0 };
+        const { scale = 1 } = next;
         let total = 0, max = 1;
         for (const entry of context.entries) {
           sums[entry.kind === 'call' ? 'conversation' : entry.kind] += entry.tokens;
-          total += entry.tokens;
           max = Math.max(max, entry.tokens);
         }
+        for (const kind of /** @type {(keyof typeof sums)[]} */ (Object.keys(sums))) total += sums[kind] = Math.round(sums[kind] * scale);
         sums.free = Math.max(0, next.modelContextLimit - total);
         const bar = element('div'), legend = element('div');
         for (const kind of /** @type {(keyof typeof names)[]} */ (Object.keys(names))) {
@@ -291,11 +325,11 @@ export function detail(section, id, agent, back) {
           const description = element('span');
           const b = entry.block && blocks.get(entry.block);
           if (entry.block) button.dataset.block = entry.block;
-          if (b) description.append(element('b', b.topic || 'Untitled'), element('small', tokens(b)));
+          if (b) description.append(element('b', b.topic || 'Untitled'), element('small', tokens(b, scale)));
           else description.textContent = entry.kind === 'system' || entry.kind === 'tools' ? label(entry) : `${label(entry)} · ${entry.preview}`;
           const meter = element('i');
           meter.style.width = `${entry.tokens / max * 100}%`;
-          button.append(element('span', entry.block || entry.ref || '—'), description, meter, element('span', entry.tokens.toLocaleString()));
+          button.append(element('span', entry.block || entry.ref || '—'), description, meter, element('span', Math.round(entry.tokens * scale).toLocaleString()));
           button.onclick = () => pick(key);
           list.append(button);
         }
