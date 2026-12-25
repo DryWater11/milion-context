@@ -6,6 +6,11 @@
 
 ## History
 
+**2026-12-26 · Fix · Fold receipt names what stays visible**
+- The `[ACP]` line blamed "unrecoverable media" and cited billion-context issues; usually the message kept is the one in which Claude Code declares tools. It now says that.
+- Found, not fixed: after such a fold the kernel can drop those tool declarations from the request.
+- Tests 371/373 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
+
 **2026-12-25 · Fix · Background proxy survives a closed stderr**
 - A kernel warning written after `mc start` had closed the proxy's stderr ended the proxy, and with it all running sessions.
 - In the background, console output now goes to the log. Tests 370/372 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
@@ -55,12 +60,6 @@
 - Our own failure now answers 409 with `x-should-retry: false`: after a 400, Claude Code 2.1.354 sent 12 more variants of the request.
 - The accepted differences moved from the plan to [spec_differences.md](spec_differences.md).
 - All three live tests pass; tests 181/181, kernel tests 1706/1706, typecheck and lint clean.
-
-**2026-12-24 · P2 step 7 · Image shrinking**
-- Off by default. When on, PNG, JPEG and BMP images above 1600 px or 100 KB go upstream smaller, with a note; `acp_read_original_image` returns the original.
-- `jimp` 1.6.1 is the first runtime dependency, loaded only when an image qualifies.
-- New replay case `image`, recorded from a temporary copy of billion-context. One new accepted difference: images in protected messages stay as they are.
-- Tests 181/181, kernel tests 1706/1706, typecheck and lint clean; the live compress test and a real session with shrinking on pass.
 
 ## Plans
 

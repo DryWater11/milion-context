@@ -23,6 +23,7 @@ Scope, safety and storage choices.
 | Offers `acp_read_original_image` even when `jimp` is missing and nothing can be shrunk | Offered only with image shrinking on |
 | `decompress` writes to any path the model names and overwrites files there | Always a new file in our own folder; the model's path only supplies the name |
 | `acp_status` names billion-context, its SQLite storage and its cache routing | Names milion-context and leaves those lines out |
+| A fold receipt calls every message that cannot be folded "unrecoverable media" and cites upstream issue numbers | Says it stays visible because folding would lose tool definitions or an attachment |
 | Exports a large result or an original image to a shared `retrieve/` folder | To the session's own `exports/` folder; a different file of that name is never overwritten |
 | A range restore called together with a harness tool is delivered late, in some later loop round | Not delivered, like the result of every other own tool in such a reply |
 

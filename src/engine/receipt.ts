@@ -153,6 +153,13 @@ export function recovery(core: CompressionCore, config: Config, messages: CoreMe
   return ' No eligible message ranges are available now; continue the task without compressing. Recheck acp_status after the context changes.';
 }
 
+// The kernel calls everything it cannot fold "unrecoverable media" and cites upstream issues. In Claude Code
+// it is usually the system message that declares tools.
+export function plainWarnings(warnings: string[]) {
+  return warnings.map(w => w.replace(/^Excluded (\d+) message\(s\) carrying unrecoverable media .*$/s,
+    'Kept $1 message(s) visible: folding would lose content that cannot be restored (tool definitions or an attachment).'));
+}
+
 export function noOp(warnings: string[], hint: string) {
   const why = warnings.join(' ') || 'every requested range was already folded or protected.';
   return `[Compression no-op: nothing was folded and nothing failed — ${why}${hint} Continue your current task.]`;

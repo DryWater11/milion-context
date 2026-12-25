@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · Fix · Fold receipt names what stays visible
+
+- **Summary:** A fold that leaves out a message it cannot fold now says so plainly, instead of "unrecoverable media" with billion-context issue numbers.
+- **Changes:** `src/engine/receipt.ts` (`plainWarnings`), `src/engine/host.ts`, `tests/receipts.test.ts`; [spec_differences.md](../spec_differences.md), [spec_test.md](../spec_test.md).
+- **Decisions:** the host rewords the warning and the kernel stays unmodified. The user approved the new wording for the visible line and for the model.
+- **Results:** cause: Claude Code sends a system message with hook text and `tool_addition` blocks near the start of a session, and the kernel gives it the same warning as lost media. In 2 of 6 saved sessions the blocked message's hash matches that message; 2 more have one blocked message that was not identified. typecheck 0 errors; lint 0 findings; tests 371/373, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** when a fold covers the assistant reply after such a system message, the kernel's `healIllegalSystemPositions` sends it as a user message without its `tool_addition` blocks. Reproduced with invented messages, not yet checked in a real session; not fixed. The live tests were not run.
+
 ## 2026-12-25 · Fix · Background proxy survives a closed stderr
 
 - **Summary:** The background proxy no longer ends when something writes to its stderr after `mc start` has returned.

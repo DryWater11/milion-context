@@ -109,3 +109,19 @@ test('gate diagnostics use live eligible ranges, scrub stale refs and stop advis
   assert.match(stop, /CIRCUIT BREAKER: 3/);
   assert.doesNotMatch(stop, /Context snapshot|Current compressible ranges/);
 });
+
+test('a message that cannot be folded stays, and the receipt says why without naming media or upstream issues', () => {
+  const { messages } = session();
+  const tools = { role: 'system', content: [{ type: 'text', text: 'More tools.' }, { type: 'tool_addition', tool: { name: 'docs' } }] };
+  const attachment = { role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'AAAA' } }] };
+  for (const [kept, visible] of [[tools, /More tools\./], [attachment, /"type":"document"/]] as const) {
+    const history = [...messages.slice(0, 3), kept, ...messages.slice(3)] as typeof messages;
+    const engine = createEngine();
+    const turn = engine.begin('one', { messages: history });
+    const result = fold(turn, 'm00002–m00006');
+    assert.ok(result.ok);
+    assert.match(result.text, /^\[Compressed .* tokens saved\. Kept 1 message\(s\) visible: folding would lose content that cannot be restored \(tool definitions or an attachment\)\.\]/);
+    assert.doesNotMatch(result.text, /billion-context|#\d|unrecoverable media/);
+    assert.match(JSON.stringify(engine.begin('one', { messages: history }).body.messages), visible);
+  }
+});

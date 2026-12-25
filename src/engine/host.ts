@@ -9,7 +9,7 @@ import { status } from './status.ts';
 import { capture, restore, search, argumentsOf, type Write } from './restore.ts';
 import { compacted, fingerprint, lateMarkers, markers, strip } from './markers.ts';
 import { defaults } from '../settings.ts';
-import { noOp, receipt, recovery } from './receipt.ts';
+import { noOp, plainWarnings, receipt, recovery } from './receipt.ts';
 import { inject, isOwnTool } from './inject.ts';
 import { finish } from './marks.ts';
 import { adopt, compact, history } from './adoption.ts';
@@ -278,6 +278,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       const before = current.state;
       const applied = core.applyCompression({ ranges, messages: msgs, state: before, config });
       const { state, result } = applied;
+      result.warnings = plainWarnings(result.warnings);
       if (!result.blocksCreated) {
         current.state = state; // Even a rejected range can tombstone a dead ref.
         if (!result.errors.length) return { ok: true, text: noOp(result.warnings, hint()) };
