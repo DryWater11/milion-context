@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, rmdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { setImmediate as yieldTurn, setTimeout as wait } from 'node:timers/promises';
 import { asyncProjectRoot, projectLookups, projectRoot } from './config.ts';
 import { dataRoot, directories, directory, metadata, projectName, renameAttempts, safe, stateStamp, validPrefix } from './store.ts';
@@ -58,13 +58,16 @@ function checkSession(folder: string) {
   return stat;
 }
 
-function* describe(folder: string, size = false, agentId?: string) {
+function* describe(folder: string, size = false, agentId?: string, projects?: Set<string>) {
   const id = basename(folder);
   let damaged = false;
   function info(path: string, agent?: string) {
     try {
       const m = metadata(path);
-      if (m.sessionId === id && m.agentId === agent && new Date(m.lastUsed).toISOString() === m.lastUsed) return m;
+      if (m.sessionId === id && m.agentId === agent && new Date(m.lastUsed).toISOString() === m.lastUsed) {
+        if (isAbsolute(m.cwd)) projects?.add(m.cwd);
+        return m;
+      }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code && code !== 'ENOENT') throw error;
@@ -86,7 +89,7 @@ function* describe(folder: string, size = false, agentId?: string) {
   const dir = join(folder, 'agents');
   if (!agentId && lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
     for (const path of directories(dir)) {
-      if (size) yield path;
+      if (size || projects) yield path;
       const id = basename(path);
       const agent = info(path, id);
       if (size && safe(id)) agents.push({ id, label: agent?.label, model: agent?.model, damaged: !agent,
@@ -135,7 +138,7 @@ function readable(bytes: number) {
   return `${bytes.toFixed(1)} TiB`;
 }
 
-async function scan(root: string, skipUnreadable: boolean, target?: string, agentId?: string) {
+async function scan(root: string, skipUnreadable: boolean, target?: string, agentId?: string, projects?: Set<string>) {
   const rows = [];
   for (const { folder, id, shortId } of inventory(root, skipUnreadable ? () => {} : undefined)) {
     if (target && id !== target) continue;
@@ -143,7 +146,7 @@ async function scan(root: string, skipUnreadable: boolean, target?: string, agen
     try {
       checkSession(folder);
       const stamp = target && stateStamp(folder, agentId).stamp;
-      const walk = describe(folder, true, agentId);
+      const walk = describe(folder, !projects, agentId, projects);
       let step = walk.next();
       while (!step.done) {
         await yieldTurn();
@@ -153,6 +156,7 @@ async function scan(root: string, skipUnreadable: boolean, target?: string, agen
         for (const dir of parents.reverse()) if (!directory(dir)) throw changed;
         step = walk.next();
       }
+      if (projects) continue;
       const { last, cwd, model, label, created, damaged, bytes, agents } = step.value;
       const project = basename(dirname(folder));
       rows.push({ id, shortId, cwd, project, model, label, damaged, lastUse: last, size: bytes, agents,
@@ -166,11 +170,28 @@ async function scan(root: string, skipUnreadable: boolean, target?: string, agen
 
 // A timed-out share can still occupy a filesystem thread. Keep its slot until the OS answers.
 type Listener = (project?: string) => void;
-const pending = new Map<string, Set<Listener>>();
+const sessionRoots = new Map<string, Set<Listener>>();
+const checkedRoots = new Map<string, Set<Listener>>();
 
 export async function readSessions(root: string, target?: string, agentId?: string) {
   const rows = await scan(root, true, target, agentId);
-  const paths = new Set(rows.flatMap(row => row.cwd ? [row.cwd] : []));
+  const projects = await projectRoots(new Set(rows.flatMap(row => row.cwd ? [row.cwd] : [])));
+  for (const row of rows) if (row.cwd) row.project = projects.get(row.cwd) ?? row.project;
+  return rows;
+}
+
+export async function configProjects(root: string, connected: string[]) {
+  const paths = new Set(connected);
+  await scan(root, true, undefined, undefined, paths);
+  const count = paths.size;
+  const projects = await projectRoots(paths, true);
+  const roots = new Set(projects.values());
+  roots.delete(''); // Confirmed absent, unlike a failed or timed-out lookup.
+  return { roots, incomplete: projects.size !== count };
+}
+
+async function projectRoots(paths: Set<string>, check = false) {
+  const pending = check ? checkedRoots : sessionRoots;
   const projects = new Map<string, string>();
   const waiting = new Map<string, Listener>();
   const done = Promise.withResolvers<void>();
@@ -182,14 +203,14 @@ export async function readSessions(root: string, target?: string, agentId?: stri
       const listeners = pending.get(cwd) ?? new Set<Listener>();
       if (!pending.has(cwd)) {
         pending.set(cwd, listeners);
-        void asyncProjectRoot(cwd).catch(() => undefined).then(project => {
+        void asyncProjectRoot(cwd, check).catch(() => undefined).then(project => {
           pending.delete(cwd);
           for (const receive of listeners) receive(project);
         });
       }
       paths.delete(cwd);
       const receive: Listener = project => {
-        if (project) projects.set(cwd, project);
+        if (project !== undefined) projects.set(cwd, project);
         waiting.delete(cwd);
         schedule();
       };
@@ -201,8 +222,7 @@ export async function readSessions(root: string, target?: string, agentId?: stri
   schedule();
   await Promise.race([done.promise, wait(500, undefined, { ref: false })]);
   for (const [cwd, receive] of waiting) pending.get(cwd)?.delete(receive);
-  for (const row of rows) if (row.cwd) row.project = projects.get(row.cwd) ?? row.project;
-  return rows;
+  return projects;
 }
 
 export async function listSessions(all: boolean) {

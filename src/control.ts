@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { deleteSession, readSessions, refusals } from './sessions.ts';
+import { connectedProjects } from './connect.ts';
+import { object } from './config.ts';
+import { hash } from './store.ts';
+import { configProjects, deleteSession, readSessions, refusals } from './sessions.ts';
 import type { sentContexts } from './engine/sent.ts';
 import { detail, type Config } from './detail.ts';
 import manifest from '../package.json' with { type: 'json' };
@@ -28,7 +31,7 @@ export function loadPage() {
   const files = new Map<string, { type: string; body: Buffer }>();
   for (const [name, type] of Object.entries({
     'index.html': 'text/html', 'style.css': 'text/css', 'app.js': 'text/javascript', 'icon.svg': 'image/svg+xml',
-    'chart.js': 'text/javascript', 'chart.css': 'text/css', 'detail.js': 'text/javascript',
+    'chart.js': 'text/javascript', 'chart.css': 'text/css', 'detail.js': 'text/javascript', 'config.js': 'text/javascript',
   })) {
     const path = name === 'index.html' ? '/_mc/ui' : `/_mc/ui/${name}`;
     files.set(path, { type, body: readFileSync(new URL(`./ui/${name}`, import.meta.url)) });
@@ -73,6 +76,41 @@ export function control(req: IncomingMessage, res: ServerResponse, inFlight: num
     }
     if (method === 'GET' && url === '/_mc/api/proxy') {
       return reply(200, { version: manifest.version, port, uptime: process.uptime(), inFlight });
+    }
+    if (sessions && ((method === 'GET' && /^\/_mc\/api\/config(?:\?|$)/.test(url)) || (method === 'POST' && url === '/_mc/api/config'))) {
+      const { root, config } = sessions;
+      if (typeof config !== 'function' || !config.page) return reply(404, { scopes: [] });
+      const settings = config.page;
+      void (async () => {
+        const query = new URLSearchParams(url.split('?')[1]);
+        let scope = query.get('scope') ?? 'global', model = query.get('model') ?? '';
+        let change;
+        if (method === 'POST') {
+          let raw = '';
+          req.setEncoding('utf8');
+          for await (const chunk of req) {
+            raw += String(chunk);
+            if (raw.length > 65536) return reply(413);
+          }
+          let data: unknown;
+          try { data = JSON.parse(raw); } catch { return reply(400); }
+          if (!object(data) || typeof data.scope !== 'string' || typeof data.key !== 'string' || typeof data.version !== 'string' ||
+            (data.model !== undefined && typeof data.model !== 'string') ||
+            (data.unset === true ? 'value' in data : data.unset !== undefined || typeof data.value !== 'string')) return reply(400);
+          scope = data.scope;
+          model = data.model ?? '';
+          change = { key: data.key, version: data.version, ...(typeof data.value === 'string' && { value: data.value }) };
+        }
+        const { roots, incomplete } = await configProjects(root, await connectedProjects(root));
+        const paths = new Map([['global', '']]);
+        for (const project of [...roots].sort()) paths.set(hash(process.platform === 'win32' ? project.toLowerCase() : project), project);
+        const scopes = [...paths].map(([id, path]) => ({ id, name: path || 'Global' }));
+        const cwd = paths.get(scope);
+        if (cwd === undefined) return reply(incomplete ? 503 : 404, { scopes, incomplete });
+        const { status, body } = await settings(cwd, model, change);
+        reply(status, { scopes, incomplete, ...body });
+      })().catch(() => reply(500));
+      return;
     }
     if (sessions && method === 'GET' && url === '/_mc/api/sessions') {
       if (process.platform === 'win32') res.setHeader('X-MC-Ignore-Project-Case', '1');

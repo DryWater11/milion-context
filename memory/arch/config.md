@@ -3,7 +3,7 @@
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
 **Where.** `src/config.ts` (reading, validating, resolving and editing both files), `src/settings.ts` (the defaults), `requestDirectory` in
-`src/store.ts` (a request's working directory). `src/proxy.ts` resolves per request; `mc config` in `src/cli.ts` shows and edits.
+`src/store.ts` (a request's working directory). `src/proxy.ts` resolves per request; `mc config` in `src/cli.ts` and the page (`page` in `createConfig`, see [web-ui.md](web-ui.md)) show and edit.
 
 ## Design
 
@@ -18,14 +18,14 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 - The files are read again for each conversation request; that request keeps its settings for all its rounds. `mc serve` reads `port` and `upstreamProxy`
   once, and its options override them.
 - `mc config set` and `unset` validate the whole file before an atomic write, keep the other keys, and write through a symbolic link. No lock: of two
-  edits at the same moment, one can be lost.
+  edits at the same moment, one can be lost. The page's saves also compare the file with the version shown, right before the rename.
 
 ## Invariants
 
 - A broken file stops the conversation requests it applies to with a 409 that names the file and key, before anything goes upstream or a
   session changes. Other projects and auxiliary requests go on.
 - Requests of different projects never share settings, also when they overlap.
-- No output shows the password in `upstreamProxy`, including errors about an invalid file.
+- No output shows the password in `upstreamProxy`, a user name without a password, or a query, including errors about an invalid file.
 - With no config files, requests are exactly those of the defaults.
 
 ## Traps

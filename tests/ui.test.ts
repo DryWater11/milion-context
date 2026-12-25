@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
+import { createConfig } from '../src/config.ts';
 import { createEngine } from '../src/engine/host.ts';
 import { snapshot } from '../src/engine/session.ts';
 import { createProxy } from '../src/proxy.ts';
@@ -19,7 +20,7 @@ import { mergedSession } from './ui-fixture.ts';
 test('the proxy page shows live status and keeps the selected tab in browser history', t => withBrowser(t, async tab => {
   const server = createProxy({
     host: 'unused', destroy() {}, request(req) { assert.fail(`Forwarded ${req.url}`); },
-  }, () => {}, undefined, tempRoot(t));
+  }, () => {}, undefined, tempRoot(t), createConfig(tempRoot(t)).resolve);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
@@ -40,6 +41,7 @@ test('the proxy page shows live status and keeps the selected tab in browser his
     const hash = `#${name.toLowerCase()}`;
     await tab.evaluate(`document.querySelector('nav a[href="${hash}"]').click()`);
     await tab.wait(`location.hash === '${hash}' && ${heading} === '${name}'`);
+    if (name === 'Config') await tab.wait(`document.querySelector('input[name=port]')?.disabled`);
   }
   await tab.wait(loaded);
   await tab.evaluate('history.back()');
@@ -100,6 +102,126 @@ test('the proxy page shows live status and keeps the selected tab in browser his
   const before = await tab.evaluate('sessionCalls');
   await advance();
   assert.equal(await tab.evaluate('sessionCalls'), before);
+}));
+
+test('Config can leave an unavailable project for Global and keeps the exact selected model key', t => withBrowser(t, async tab => {
+  const config = createConfig(tempRoot(t));
+  const key = 'foo\nbar';
+  config.edit('', 'modelContextLimit', '31000', true, key);
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, tempRoot(t), config.resolve);
+  t.after(() => server.shutdown());
+  await tab.send('Page.enable');
+  await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const original = window.fetch;
+    window.fetch = (url, init) => {
+      if (url.startsWith('/_mc/api/config?scope=offline')) {
+        return Promise.resolve(Response.json({ scopes: [{ id: 'global', name: 'Global' }], incomplete: true }, { status: 503 }));
+      }
+      return original(url, init);
+    };
+  ` });
+  await tab.open(new URL('/_mc/ui#config?scope=offline', await listen(server)).href);
+  await tab.wait(`document.body.innerText.includes('Could not refresh config')`);
+  assert.equal(await tab.evaluate(`document.querySelector('.config input:enabled, .config button:enabled') === null`), true);
+  assert.equal(await tab.evaluate(`document.querySelector('select[name=scope]').selectedOptions[0]?.text`), 'Unavailable project');
+  await tab.evaluate(`
+    const select = document.querySelector('select[name=scope]');
+    select.value = 'global';
+    select.dispatchEvent(new Event('change'));
+    window.rule = () => [...document.querySelectorAll('.config button')].find(b => b.textContent === ${JSON.stringify(key)});
+    window.limit = () => document.querySelector('input[name=modelContextLimit]');
+  `);
+  await tab.wait(`location.hash === '#config?scope=global' && !!rule()`);
+  await tab.evaluate('rule().click()');
+  await tab.wait(`limit()?.value === '31000'`);
+  await tab.evaluate(`
+    limit().value = '34000';
+    limit().dispatchEvent(new Event('input'));
+    limit().closest('.setting').querySelector('button').click();
+  `);
+  await tab.wait(`limit().closest('.setting').innerText.includes('Current: 34000')`);
+  assert.equal(config.resolve('', key).modelContextLimit, 34000);
+  assert.doesNotMatch(config.show(''), /foobar/);
+  await tab.evaluate(`document.querySelector('input[name=model]').dispatchEvent(new Event('input'))`);
+  await tab.wait(`limit()?.value === '256000'`);
+}));
+
+test('Config keeps a draft through refresh and conflict, then saves and resets a model rule', t => withBrowser(t, async tab => {
+  const root = tempRoot(t), project = tempRoot(t);
+  const body = { model: 'test', system: `cwd: ${project}`, messages: [{ role: 'user' as const, content: 'hello' }] };
+  const store = openStore('settings', undefined, body, () => {}, root);
+  createEngine().begin('settings', body, store);
+  store.save(snapshot(store.current!));
+  const config = createConfig(tempRoot(t));
+  config.edit('', 'upstreamProxy', 'http://me:pl%61nted@localhost', true);
+  const server = createProxy({
+    host: 'unused', destroy() {}, request(req) { assert.fail(`Forwarded ${req.url}`); },
+  }, () => {}, undefined, root, config.resolve);
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = await listen(server);
+  await tab.open(new URL('/_mc/ui#config', url).href);
+  await tab.wait(`document.body.innerText.includes('me:***@localhost')`);
+  assert.equal(await tab.evaluate(`/planted|pl%61nted/.test(document.body.innerText)`), false);
+  await tab.evaluate(`
+    window.field = key => document.querySelector('input[name=' + key + ']');
+    window.typeValue = (key, value) => {
+      field(key).value = value;
+      field(key).dispatchEvent(new Event('input'));
+    };
+    window.row = () => field('modelContextLimit')?.closest('.setting');
+    typeValue('model', 'test');
+  `);
+  await tab.wait(`field('images')?.disabled && row()`);
+  await tab.evaluate(`
+    typeValue('modelContextLimit', '32000');
+    window.scope = document.querySelector('select[name=scope]');
+    window.originalFetch = window.fetch;
+    window.fetch = async (url, init) => {
+      if (url.startsWith('/_mc/api/config')) return Response.json({ scopes: [], incomplete: true }, { status: 503 });
+      return originalFetch(url, init);
+    };
+    document.dispatchEvent(new Event('visibilitychange'));
+  `);
+  await tab.wait(`document.body.innerText.includes('Could not refresh config')`);
+  assert.equal(await tab.evaluate(`scope.value === 'global' && field('modelContextLimit').value === '32000'`), true);
+  await tab.evaluate(`
+    window.fetch = async (url, init) => {
+      if (!url.startsWith('/_mc/api/config')) return originalFetch(url, init);
+      if (init.method === 'POST') {
+        await new Promise(resolve => { window.releaseSave = resolve; });
+        return originalFetch(url, init);
+      }
+      const data = await (await originalFetch(url, init)).json();
+      return Response.json({ ...data, incomplete: true, scopes: data.scopes.slice(0, 1) });
+    };
+  `);
+  assert.equal(await tab.evaluate('scope.length'), 2);
+  config.edit('', 'modelContextLimit', '34000', true, 'test');
+  await tab.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await tab.wait(`row()?.innerText.includes('Current: 34000')`);
+  assert.equal(await tab.evaluate(`field('modelContextLimit').value`), '32000');
+  assert.equal(await tab.evaluate('scope.length'), 2);
+  tab.expectConflict(new URL('/_mc/api/config', url).href);
+  await tab.evaluate(`
+    window.save = row().querySelector('button');
+    save.focus();
+    save.click();
+  `);
+  await tab.wait('!!window.releaseSave');
+  assert.equal(await tab.evaluate(`document.querySelectorAll('.setting button:enabled').length`), 0);
+  await tab.evaluate('window.fetch = originalFetch; releaseSave()');
+  await tab.wait(`row().innerText.includes('Nothing was saved')`);
+  assert.equal(await tab.evaluate('document.activeElement === save'), true);
+  assert.equal(await tab.evaluate(`field('images').closest('.setting').querySelectorAll('button:enabled').length`), 0);
+  assert.equal(await tab.evaluate(`field('maxContextPercent').closest('.setting').querySelectorAll('button:enabled').length`), 2);
+  assert.equal(await tab.evaluate(`field('modelContextLimit').value`), '32000');
+  assert.equal(config.resolve('', 'test').modelContextLimit, 34000);
+  await tab.evaluate(`row().querySelector('button').click()`);
+  await tab.wait(`row().innerText.includes('Current: 32000')`);
+  assert.equal(config.resolve('', 'test').modelContextLimit, 32000);
+  await tab.evaluate(`row().querySelectorAll('button')[1].click()`);
+  await tab.wait(`row().innerText.includes('Source: default')`);
+  assert.equal(config.resolve('', 'test').modelContextLimit, 256000);
 }));
 
 test('Sessions filters projects, shows labels as text and refuses deletion during a request', t => withBrowser(t, async tab => {

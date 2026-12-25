@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { createConfig, object, parseObject, projectRoot, readProblem, writeTarget } from './config.ts';
 import { atomic, hash } from './store.ts';
@@ -13,6 +14,7 @@ const reload = 'Open sessions update when Claude Code reloads settings; restarti
 interface Connection {
   version: 1;
   target: string;
+  settingsPath?: string;
   original: string | null;
   written: string;
   exact: boolean;
@@ -285,6 +287,24 @@ export function connectionStatus(port: number | undefined, problems: string[]) {
   return { connected, text: `${state} (${source} sends traffic to ${shown('ANTHROPIC_BASE_URL', base)})` };
 }
 
+export async function connectedProjects(root: string) {
+  const directory = join(root, 'connections');
+  const projects: string[] = [];
+  for (const file of await readdir(directory).catch(() => [])) {
+    if (!/^[0-9a-f]{64}\.json$/.test(file)) continue;
+    const path = join(directory, file);
+    try {
+      const { target, version, settingsPath = target } = parseObject(path, await readFile(path)).data;
+      if (version !== 1 || typeof target !== 'string' || !isAbsolute(target) || file !== `${hash(target)}.json`) continue;
+      if (typeof settingsPath !== 'string' || !isAbsolute(settingsPath)) continue;
+      if (basename(settingsPath) === 'settings.local.json' && basename(dirname(settingsPath)) === '.claude') {
+        projects.push(dirname(dirname(settingsPath)));
+      }
+    } catch { /* Ignore unreadable records. */ }
+  }
+  return projects;
+}
+
 function recordPath(target: string) {
   return join(homedir(), '.local', 'share', 'milion-context', 'connections', `${hash(target)}.json`);
 }
@@ -327,6 +347,8 @@ export async function connect(action: 'on' | 'off', global: boolean) {
     created: { directory: !existsSync(dirname(target)), env: data.env === undefined, hooks: data.hooks === undefined,
       sessionStart: !object(data.hooks) || data.hooks.SessionStart === undefined },
   };
+  // A resolved link target need not identify the project that owns the settings.
+  if (path !== target) record.settingsPath = path;
   enable(path, data, record);
   const changed = JSON.stringify(data) !== before;
   if (changed) {
@@ -339,7 +361,7 @@ export async function connect(action: 'on' | 'off', global: boolean) {
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
     atomic(target, body, 'settings');
   }
-  if (changed || finalize) atomic(file, JSON.stringify(record));
+  if (changed || finalize || saved?.settingsPath !== record.settingsPath) atomic(file, JSON.stringify(record));
   console.log(`Connected ${path}. ${reload}`);
   if (!global) await warnIfTracked(path);
 }

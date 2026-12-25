@@ -7,6 +7,15 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-25 · P4 step 5 · Config
+
+- **Summary:** The page shows every setting with its source and changes it for all projects, one project or one model.
+- **Changes:** new `src/ui/config.js`; `src/config.ts` (`page`: read and save for the page), `src/connect.ts` (`connectedProjects`; a connection through a link records `settingsPath`), `src/sessions.ts` (`configProjects`), `src/control.ts`, `src/detail.ts`, `src/ui/app.js`, `src/ui/style.css`, `tests/config.test.ts`,
+  `tests/ui.test.ts`; [web-ui.md](../arch/web-ui.md), [config.md](../arch/config.md). Built by pi.
+- **Decisions:** the page can only write to a scope from the server's own list, never to a path it sends. A save carries the version of the file it saw, checked again right before the rename. The time limit for a slow drive covers only finding and reading the file, so a save that timed out is never written later. A user name without a password in `upstreamProxy` is masked too, also in `mc config`.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 360/362, 0 failures, 2 skipped; kernel tests 1706/1706. Three review rounds; the two small findings of the last were fixed and checked without a fourth. Nine forms of `upstreamProxy` tried against the page's replies; looked at in light, dark and at 400 px.
+- **Issues and follow-ups:** a save writes in the proxy's thread and waits up to 150 ms if the file is locked. Writing through a symbolic link is not tested on Windows. The live tests were not run.
+
 ## 2026-12-25 · P4 step 4 · Sent context
 
 - **Summary:** A session's page shows what the model last received, in order, with the blocks in place and a size bar per kind.

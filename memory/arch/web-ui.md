@@ -24,6 +24,8 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 - **Folds and blocks.** A saved fold names the blocks it touched (`blockIds`), because a rewrite keeps the block's creation time, and the request that made it (`sampleId`), because requests of one session can overlap. Folds from before that are matched by time.
 - **Sent context.** `src/engine/sent.ts` keeps the last body sent of the 20 most recently used sessions (an agent counts as one), in memory only. Every round replaces it, except those of `side_reply` and `compaction`. `GET …/sent/context` lists its entries, `…/sent/context/<index>?version=` gives one entry's text, or `gone` for an
   older version. Entries are made on the first read, in slices of 3 ms.
+- **Config.** `GET /_mc/api/config?scope=&model=` gives a scope's settings with source and inherited value; `POST` saves or resets one. Scopes are the global file, the connected projects and those of saved sessions, named by a hash: the page never sends a path. A save names the `version` it saw: 409 with the current
+  values if the file changed, 422 for a bad value, 503 with the scopes if this one could not be looked up or read in time; the page then keeps what it shows.
 - `mc ui` starts the proxy if needed, prints the address and opens the browser (`BROWSER`, or the system's own). A proxy too old to have the page (no `ui` in `/_mc/status`) gets a message instead.
 
 ## Invariants

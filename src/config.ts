@@ -4,7 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { defaults, type Settings } from './settings.ts';
-import { atomic } from './store.ts';
+import { atomic, hash } from './store.ts';
 
 export class UsageError extends Error {}
 
@@ -50,14 +50,26 @@ function search(cwd: string, config: boolean) {
 
 // A disconnected share can occupy a filesystem thread long after the page has given up.
 export let projectLookups = 0;
+const unavailable = new Error('Project lookup busy or timed out');
 async function lookup<T>(read: () => Promise<T>) {
-  if (projectLookups >= 2) throw new Error('Project lookups busy');
+  if (projectLookups >= 2) throw unavailable;
   projectLookups++;
   try { return await read(); } finally { projectLookups--; }
 }
 
-export function asyncProjectRoot(cwd: string) {
-  return lookup(() => asyncSearch(cwd, false));
+function timedLookup<T>(read: () => Promise<T>) {
+  return Promise.race([lookup(read), wait(500, undefined, { ref: false }).then(() => { throw unavailable; })]);
+}
+
+export function asyncProjectRoot(cwd: string, check: boolean) {
+  return lookup(async () => {
+    const root = await asyncSearch(cwd, false);
+    if (!check) return root;
+    const info = await stat(root).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    });
+    return info?.isDirectory() ? root : '';
+  });
 }
 
 async function asyncSearch(cwd: string, config: boolean) {
@@ -104,6 +116,9 @@ function* projectSearch(cwd: string, config: boolean): Search<string> {
 export function object(value: unknown): value is Fields {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
+
+const portReason = 'Run mc stop, mc config set port <number> --global, then mc start. ' +
+  'Update the old port with mc on in each connected project and mc on --global if used.';
 
 function scope(key: string, global: boolean, model: boolean) {
   if (!Object.hasOwn(defaults, key)) return 'unknown key';
@@ -181,8 +196,25 @@ function display(value: Settings[keyof Settings]) {
   if (typeof value !== 'string') return String(value ?? 'none');
   const url = new URL(value);
   if (url.password) url.password = '***';
+  else if (url.username) url.username = '***';
+  url.search = url.hash = '';
   return url.href;
 }
+
+function version(path: string, bytes?: Buffer) {
+  return hash(`${path}\0${bytes ? hash(bytes) : 'absent'}`);
+}
+
+async function snapshot(path: string) {
+  const exists = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  return exists ? readFile(path) : undefined;
+}
+
+type Change = { version: string; key: string; value?: string };
+type Snapshot = { path: string; data: Fields; stamp: string };
+const changed = new Error('Config changed');
 
 export function createConfig(home = homedir()) {
   const globalPath = join(home, '.config', 'milion-context', 'config.json');
@@ -193,7 +225,8 @@ export function createConfig(home = homedir()) {
     function apply(path: string, global: boolean) {
       const { models, ...base } = validate(path, files?.get(path) ?? read(path), global);
       Object.assign(settings, base);
-      for (const key of Object.keys(base)) sources.set(key, path);
+      const source = files ? (global ? 'global' : 'project') : path;
+      for (const key of Object.keys(base)) sources.set(key, source);
       if (!models) return;
       rules.set(path, models);
       // Overlay shortest first so a longer match overrides only the keys it sets.
@@ -201,18 +234,18 @@ export function createConfig(home = homedir()) {
       for (const match of matches) {
         const values = models[match]!;
         Object.assign(settings, values);
-        for (const key of Object.keys(values)) sources.set(key, `${path} (model ${match})`);
+        for (const key of Object.keys(values)) sources.set(key, `${source} (model ${match})`);
       }
     }
     apply(globalPath, true);
     if (project) apply(project, false);
     return { settings, sources, rules };
   }
-  function edit(cwd: string, key: string, value: string | undefined, global: boolean, model?: string) {
-    const path = global ? globalPath : projectFile(cwd);
+  function edit(cwd: string, key: string, value: string | undefined, global: boolean, model?: string, expected?: Snapshot) {
+    const path = expected?.path ?? (global ? globalPath : projectFile(cwd));
     const problem = key === 'models' && model === undefined ? undefined : scope(key, global, model !== undefined);
     if (problem) throw new UsageError(`${path}: ${key}: ${problem}`);
-    const data = read(path);
+    const data = expected?.data ?? read(path);
     function change(fields: Fields) {
       if (value === undefined) delete fields[key];
       else if (key === 'upstreamProxy') fields[key] = value;
@@ -241,9 +274,86 @@ export function createConfig(home = homedir()) {
     try {
       const target = writeTarget(path);
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-      atomic(target, JSON.stringify(data, null, 2) + '\n', 'config');
+      const body = Buffer.from(JSON.stringify(data, null, 2) + '\n');
+      atomic(target, body, 'config', () => {
+        if (!expected) return;
+        try {
+          if ((global || projectFile(cwd) === path) && writeTarget(path) === target) {
+            const bytes = lstatSync(path, { throwIfNoEntry: false }) ? readFileSync(path) : undefined;
+            if (version(path, bytes) === expected.stamp) return;
+          }
+        } catch { /* No longer readable. */ }
+        throw changed;
+      });
+      return body;
     } catch (error) {
+      if (error === changed) return;
       throw new Error(`${path}: cannot write config (${(error as NodeJS.ErrnoException).code ?? 'unknown error'})`, { cause: error });
+    }
+  }
+
+  async function page(cwd: string, model: string, change?: Change): Promise<{ status: number; body: object }> {
+    const global = !cwd;
+    let path = global ? globalPath : join(cwd, projectName);
+    let status = change ? 409 : 200;
+    let bytes: Buffer | undefined;
+    let exists = true;
+    try {
+      // Race only the read: a late lookup must never continue into a write.
+      bytes = global ? await snapshot(path) : await timedLookup(async () => {
+        path = await asyncSearch(cwd, true);
+        return snapshot(path);
+      });
+      exists = !!bytes;
+      let stamp = version(path, bytes);
+      if (stamp === change?.version) status = 200;
+      const data = validate(path, bytes ? parseObject(path, bytes).data : {}, global);
+      const files = new Map<string, Fields>([[path, data]]);
+      let warning: string | undefined;
+      if (!global) {
+        try {
+          const base = await snapshot(globalPath);
+          files.set(globalPath, base ? validate(globalPath, parseObject(globalPath, base).data, true) : {});
+        } catch (error) {
+          warning = readProblem(globalPath, error);
+          files.set(globalPath, {});
+        }
+      }
+      if (change && status !== 409) {
+        const { key, value } = change;
+        if (key === 'port') return { status: 422, body: { error: portReason } };
+        if (key === 'upstreamProxy' && value && /(?:\*|%2a){3}/i.test(value)) {
+          return { status: 422, body: { error: 'Replace the whole URL without the password mask.' } };
+        }
+        const saved = edit(cwd, key, value, global, model || undefined, { path, data, stamp });
+        if (!saved) {
+          const fresh = await page(cwd, model);
+          return fresh.status === 503 ? fresh : { ...fresh, status: 409 };
+        }
+        // Render the exact bytes committed, without a fallible second project read.
+        stamp = version(path, saved);
+        exists = true;
+      }
+      const { models = {} } = data;
+      const project = cwd && path;
+      const { settings, sources } = effective(project, model, files);
+      // Reset removes just the exact model entry, not shorter matching rules.
+      const rules = { ...models };
+      delete rules[model];
+      files.set(path, model ? { ...data, models: rules } : {});
+      const inherited = effective(project, model, files);
+      const rows = (Object.keys(settings) as (keyof Settings)[]).map(key => {
+        const source = sources.get(key) ?? (warning ? 'unavailable' : 'default');
+        return { key, source, value: source === 'unavailable' ? 'unavailable' : display(settings[key]),
+          inherited: warning && !inherited.sources.has(key) ? 'unavailable' : display(inherited.settings[key]),
+          reason: key === 'port' ? portReason : scope(key, global, !!model) };
+      });
+      const entries = { key: 'models', value: JSON.stringify(models), source: data.models ? global ? 'global' : 'project' : 'default', inherited: '{}' };
+      return { status, body: { path, exists, version: stamp, models, rows: model ? rows : [...rows, entries], warning } };
+    } catch (error) {
+      if (error === unavailable) return { status: 503, body: {} };
+      if (change && status !== 409) return { status: 422, body: { error: readProblem(path, error) } };
+      return { status, body: { path, exists, version: version(path, bytes), error: readProblem(path, error), models: {}, rows: [] } };
     }
   }
   return {
@@ -266,17 +376,16 @@ export function createConfig(home = homedir()) {
       return { files, port: global && (global.port ?? defaults.port) };
     },
     resolve: Object.assign((cwd: string, model: string) => effective(cwd && projectFile(cwd), model).settings, {
-      forPage: (cwd: string, model: string) => Promise.race([lookup(async () => {
+      page,
+      forPage: (cwd: string, model: string) => timedLookup(async () => {
         const project = cwd && await asyncSearch(cwd, true);
         const files = new Map<string, Fields>();
         for (const path of project ? [globalPath, project] : [globalPath]) {
-          const exists = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== 'ENOENT') throw error;
-          });
-          files.set(path, exists ? parseObject(path, await readFile(path)).data : {});
+          const bytes = await snapshot(path);
+          files.set(path, bytes ? parseObject(path, bytes).data : {});
         }
         return effective(project, model, files).settings;
-      }), wait(500, undefined, { ref: false }).then(() => { throw new Error('Project lookup timed out'); })]),
+      }),
     }),
     show(cwd: string, model?: string) {
       const { settings, sources, rules } = effective(cwd && projectFile(cwd), model);

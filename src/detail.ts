@@ -1,3 +1,4 @@
+import type { createConfig } from './config.ts';
 import { Worker } from 'node:worker_threads';
 import type { Saved } from './detail-worker.ts';
 import { readSessions } from './sessions.ts';
@@ -36,7 +37,7 @@ function read(folder: string, stamp: string, closed: Closed, agentId?: string, b
 }
 
 type Resolver = (cwd: string, model: string) => Settings;
-export type Config = Partial<Settings> | (Resolver & { forPage?: (cwd: string, model: string) => Promise<Settings> });
+export type Config = Partial<Settings> | (Resolver & Partial<ReturnType<typeof createConfig>['resolve']>);
 
 export async function detail(root: string, config: Config, closed: Closed, id: string, agentId?: string, blockId?: string, known?: string) {
   if (!safe(id) || (agentId && !safe(agentId))) return;

@@ -1,3 +1,4 @@
+import { config } from './config.js';
 import { detail } from './detail.js';
 
 const tabs = [...document.querySelectorAll('nav a')];
@@ -6,7 +7,7 @@ const tabs = [...document.querySelectorAll('nav a')];
 let view;
 let back = '#sessions';
 /** @type {(() => void) | undefined} */
-let closeDetail;
+let closePage;
 
 function route() {
   const [page, query] = location.hash.split('?');
@@ -20,18 +21,20 @@ function route() {
   const section = document.querySelector('section');
   const placeholder = document.querySelector('main > p');
   if (!section || !(placeholder instanceof HTMLElement)) return;
-  closeDetail?.();
-  closeDetail = undefined;
+  closePage?.();
+  closePage = undefined;
   const match = /^#sessions\/([\w-]{1,128})(?:\/([\w-]{1,128}))?$/.exec(page ?? '');
   section.hidden = active !== tabs[0] || !!match;
-  placeholder.hidden = active === tabs[0];
+  placeholder.hidden = active === tabs[0] || page === '#config';
   if (heading) heading.hidden = !!match;
   if (match) {
     /** @type {unknown} */
     const saved = history.state;
     if (typeof saved === 'string' && saved.startsWith('#sessions?')) back = saved;
     history.replaceState(back, '');
-    closeDetail = detail(section, match[1] ?? '', match[2], back);
+    closePage = detail(section, match[1] ?? '', match[2], back);
+  } else if (page === '#config') {
+    closePage = config(section, new URLSearchParams(query).get('scope') || 'global');
   }
   if (section.hidden) {
     view?.stop();
