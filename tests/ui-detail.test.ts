@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { copyFileSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createServer, get, type IncomingMessage } from 'node:http';
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer, get, request, type IncomingMessage } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import threads, { type WorkerOptions } from 'node:worker_threads';
 import { text } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
+import { control } from '../src/control.ts';
+import { sentContexts } from '../src/engine/sent.ts';
 import { createProxy } from '../src/proxy.ts';
 import { createConfig } from '../src/config.ts';
 import { createEngine } from '../src/engine/host.ts';
@@ -38,6 +40,268 @@ async function setup(t: TestContext, fake = createServer()) {
   }
   return { root, url, read, server, resolve, headers, ...mergedSession(root) };
 }
+
+type Sent = { version: string; entries: { kind: string; role: string; ref?: string; tokens: number; preview: string; block?: string }[] };
+type Wire = { system: { text: string }[]; tools: unknown[]; messages: { role: string; content: string | { type: string; text?: string; input?: unknown; content?: string | unknown[] }[] }[] };
+
+async function conversation(t: TestContext) {
+  const seen: Wire[] = [], replies: unknown[] = [];
+  const { url, read, headers, root } = await setup(t, createServer((req, res) => {
+    void text(req).then(async raw => {
+      seen.push(JSON.parse(raw) as Wire);
+      res.end(JSON.stringify(await replies.shift() ?? { stop_reason: 'end_turn', content: [] }));
+    });
+  }));
+  async function send(id: string, messages: unknown[], lane = 'main') {
+    const [session, agent] = id.split('/');
+    const req = request(new URL('/v1/messages', url), { method: 'POST', headers: {
+      'x-claude-code-session-id': session, 'x-claude-code-request-class': agent ? 'subagent' : lane,
+      ...(agent && { 'x-claude-code-agent-id': agent }),
+    } });
+    req.end(JSON.stringify({ model: 'test', system: `cwd: ${root}`, messages }));
+    const [res] = await once(req, 'response') as [IncomingMessage];
+    return { status: res.statusCode, body: await text(res) };
+  }
+  const context = async (id: string) => JSON.parse((await read(`${id}/sent/context`)).body) as Sent;
+  const entry = async (id: string, version: string, index: number) =>
+    JSON.parse((await read(`${id}/sent/context/${index}?version=${version}`)).body) as { text: string };
+  return { send, seen, replies, read, context, entry, root, url, headers };
+}
+
+const history = Array.from({ length: 21 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${i} ` + 'word '.repeat(3000) }));
+
+test('the latest round has the actual wire order, tags, fold, tool pair and nudge', async t => {
+  const { send, seen, replies, read, context, entry } = await conversation(t);
+  replies.push({ stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'compress', id: 'c', input: {
+    content: 'm00002–m00003 Work\nThe user requested a count of all articles and the assistant recorded the count in the inventory.',
+  } }] }, { stop_reason: 'end_turn', content: [], usage: { input_tokens: 99_000 } });
+  assert.equal((await send('fold', history)).status, 200);
+  assert.equal(seen.length, 2);
+  const { entries, version } = await context('fold');
+  const wire = seen[1]!;
+  assert.deepEqual(entries.slice(0, 2).map(e => e.kind), ['system', 'tools']);
+  assert.equal((await entry('fold', version, 0)).text, wire.system.map(b => b.text).join('\n\n'));
+  assert.deepEqual(JSON.parse((await entry('fold', version, 1)).text), wire.tools);
+  const blocks = wire.messages.flatMap(m => (typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content)
+    .map(part => ({ role: m.role, part })));
+  assert.equal(entries.length, blocks.length + 2);
+  assert.partialDeepStrictEqual(entries[3], { kind: 'block', block: 'b1' });
+  assert.partialDeepStrictEqual(entries.at(-2), { kind: 'call', tool: 'compress' });
+  assert.partialDeepStrictEqual(entries.at(-1), { kind: 'result', tool: 'compress' });
+  for (const [i, { role, part }] of blocks.entries()) {
+    const e = entries[i + 2]!;
+    const expected = part.text ?? part.content ?? JSON.stringify(part.input);
+    assert.ok(typeof expected === 'string');
+    assert.equal(e.role, role);
+    assert.equal(e.ref, /^<acp [^>]+>(m\d+)<\/acp>/.exec(expected)?.[1]);
+    assert.ok(e.tokens > 0 && !e.preview.includes('\n'));
+    assert.equal((await entry('fold', version, i + 2)).text, expected);
+  }
+  await read(`fold/sent/context?version=${version}`, 204);
+  assert.equal((await send('fold', history)).status, 200);
+  const next = await context('fold');
+  assert.notEqual(next.version, version);
+  assert.deepEqual(await entry('fold', version, 0), { gone: true });
+  const nudge = seen.at(-1)!.messages.at(-1)!.content;
+  assert.ok(typeof nudge === 'string');
+  assert.match(nudge, /ACP marker integrity/);
+  assert.equal((await entry('fold', next.version, next.entries.length - 1)).text, nudge);
+});
+
+test('agent images are placeholders, side lanes do not replace the capture, and delete clears both', async t => {
+  const { send, seen, read, context, entry, root, url, headers } = await conversation(t);
+  const secret = 'unfolded text not in the label';
+  const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aW1hZ2U=' } };
+  const messages = [{ role: 'user', content: 'Start' }, { role: 'assistant', content: [{ type: 'tool_use', id: 't', name: 'Read', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: [{ type: 'text', text: secret }, image] }, image] }];
+  for (const id of ['parent', 'parent/worker']) assert.equal((await send(id, messages)).status, 200);
+  const main = await context('parent'), agent = await context('parent/worker');
+  assert.notEqual(main.version, agent.version);
+  assert.match(JSON.stringify(seen[1]), /aW1hZ2U=/);
+  assert.doesNotMatch(JSON.stringify(agent), /aW1hZ2U=/);
+  assert.equal((await entry('parent/worker', agent.version, 4)).text, `${secret}\n\n[Image: image/png, 5 bytes]`);
+  assert.equal((await entry('parent/worker', agent.version, 5)).text, '[Image: image/png, 5 bytes]');
+  for (const lane of ['side_reply', 'compaction']) {
+    assert.equal((await send('parent', [{ role: 'user', content: lane }], lane)).status, 200);
+    await read(`parent/sent/context?version=${main.version}`, 204);
+  }
+  for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (file.isFile()) assert.doesNotMatch(readFileSync(join(file.parentPath, file.name), 'utf8'), /unfolded text|aW1hZ2U=/);
+  }
+  const req = request(new URL('/_mc/api/sessions/parent?confirm=1', url), { method: 'DELETE', headers: { ...headers, Origin: url.origin } });
+  req.end();
+  const [res] = await once(req, 'response') as [IncomingMessage];
+  assert.equal(res.statusCode, 200);
+  res.resume();
+  for (const id of ['parent', 'parent/worker']) assert.deepEqual((await context(id)).entries, []);
+});
+
+test('only a stored tool result gets the reference in its upstream placeholder', async t => {
+  const { root, send, seen, context, entry } = await conversation(t);
+  writeFileSync(join(root, '.milion-context.json'), JSON.stringify({ largeResults: true }));
+  const pair = (id: string, content: string) => [
+    { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'list' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] },
+  ];
+  const messages = [{ role: 'user', content: 'List' }, ...pair('a', 'result '.repeat(15000))];
+  assert.equal((await send('stored', messages)).status, 200);
+  const result = seen[0]!.messages[2]!.content;
+  assert.ok(Array.isArray(result) && typeof result[0]?.content === 'string');
+  const placeholder = result[0].content;
+  assert.match(placeholder, /📦 \[acp-stored #m00003/);
+  assert.equal((await send('stored', [...messages, ...pair('b', placeholder)])).status, 200);
+  const { entries, version } = await context('stored');
+  for (const i of [2, 4]) {
+    const wire = seen[1]!.messages[i]!.content;
+    assert.ok(Array.isArray(wire));
+    assert.equal(wire[0]!.content, placeholder);
+    assert.equal((await entry('stored', version, i + 2)).text, placeholder);
+    assert.equal(entries[i + 2]!.ref, i === 2 ? 'm00003' : undefined);
+  }
+});
+
+test('tool arguments and server tool pairs match the assistant blocks sent upstream', async t => {
+  const { send, seen, context, entry } = await conversation(t);
+  const input = { type: 'image', path: 'diagram.png' };
+  const blocks = [
+    { type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: 'diagram' } },
+    { type: 'web_search_tool_result', tool_use_id: 's1', content: [{ type: 'web_search_result', title: 'Diagrams' }] },
+    { type: 'tool_use', id: 't', name: 'Draw', input },
+  ];
+  assert.equal((await send('tools', [
+    { role: 'user', content: 'Draw' }, { role: 'assistant', content: blocks },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'Done' }] },
+  ])).status, 200);
+  const wire = seen[0]!.messages[1]!.content;
+  assert.ok(Array.isArray(wire));
+  assert.partialDeepStrictEqual(wire, blocks);
+  const { entries, version } = await context('tools');
+  for (const [i, part] of wire.entries()) {
+    assert.partialDeepStrictEqual(entries[i + 3], {
+      role: 'assistant', kind: i === 1 ? 'result' : 'call', tool: i === 2 ? 'Draw' : 'web_search',
+    });
+    const expected = Array.isArray(part.content) ? part.content.map(item => JSON.stringify(item)).join('\n\n') : JSON.stringify(part.input);
+    assert.equal((await entry('tools', version, i + 3)).text, expected);
+  }
+});
+
+test('documents keep their readable content but not binary sources at any depth', async t => {
+  const { send, seen, context, entry } = await conversation(t);
+  const data = Buffer.alloc(12000, 42).toString('base64');
+  const pdf = { type: 'document', title: 'Report', context: 'Annual', source: { type: 'base64', media_type: 'application/pdf', data } };
+  const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data } };
+  const nested = { type: 'document', source: { type: 'content', content: [image] } };
+  const note = { type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'Readable note' } };
+  assert.equal((await send('docs', [
+    { role: 'user', content: [pdf, nested, note] },
+    { role: 'assistant', content: [{ type: 'tool_use', name: 'Read', id: 't', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: [pdf, { type: 'unknown', items: [image] }] }] },
+  ])).status, 200);
+  assert.equal(JSON.stringify(seen[0]).split(data).length - 1, 4);
+  const { entries, version } = await context('docs');
+  const texts = await Promise.all(entries.map(async (_, i) => (await entry('docs', version, i)).text));
+  assert.doesNotMatch(JSON.stringify([entries, texts]), /KioqKioq/);
+  assert.match(texts[2]!, /Report/);
+  assert.match(texts[2]!, /Annual/);
+  assert.match(texts[2]!, /Document: application\/pdf, 12000 bytes/);
+  assert.match(texts[3]!, /Image: image\/png, 12000 bytes/);
+  assert.match(texts[4]!, /Readable note/);
+  assert.match(texts.at(-1)!, /Document: application\/pdf, 12000 bytes/);
+  assert.match(texts.at(-1)!, /Image: image\/png, 12000 bytes/);
+});
+
+test('a list overtaken during indexing returns the newer round, but an old entry is gone', async t => {
+  const root = tempRoot(t), sent = sentContexts();
+  const sessions = { root, sent, config: createConfig(root).resolve, busy: () => false, warn() {} };
+  const save = (content: string) => sent.save('race', () => true, { model: 'test', messages: [{ role: 'user', content }] }, new WeakMap(), true);
+  save('first');
+  const server = createServer((req, res) => {
+    control(req, res, 0, () => {}, undefined, sessions);
+    // Replace synchronously before the pending read can resume, even for a tiny body.
+    save(req.url?.includes('?') ? 'third' : 'second');
+  });
+  t.after(() => server.close());
+  const url = new URL('/_mc/api/sessions/race/sent/context', await listen(server));
+  const headers = { 'Sec-Fetch-Site': 'same-origin', 'X-MC-Control': '1' };
+  const list = await fetch(url, { headers });
+  const { entries, version } = await list.json() as Sent;
+  assert.equal(entries.at(-1)?.preview, 'second');
+  const old = await fetch(`${url.href}/2?version=${version}`, { headers });
+  assert.deepEqual(await old.json(), { gone: true });
+});
+
+test('a late save cannot revive a dropped capture or replace a new one with the same ID', async () => {
+  const sent = sentContexts();
+  let valid = true;
+  const old = (first: boolean) => sent.save('same', () => valid, { messages: [{ role: 'user', content: 'old' }] }, new WeakMap(), first);
+  old(true);
+  sent.drop('same');
+  valid = false;
+  old(false);
+  // Let reads see any mistakenly saved body instead of filtering it out again.
+  valid = true;
+  assert.deepEqual(await sent.read('same'), { version: '', entries: [] });
+  sent.save('same', () => true, { messages: [{ role: 'user', content: 'new' }] }, new WeakMap(), true);
+  const newer = await sent.read('same');
+  valid = false;
+  old(false);
+  assert.deepEqual(await sent.read('same'), newer);
+});
+
+test('a running request cannot restore the capture after external deletion', { timeout: 5000 }, async t => {
+  const { root, context, send, replies } = await conversation(t);
+  const held = Promise.withResolvers<unknown>();
+  replies.push(held.promise);
+  const pending = send('late', history);
+  while (!(await context('late')).version) await wait(5);
+  rmSync(join(root, 'sessions', projectName(root), 'late'), { recursive: true });
+  assert.deepEqual((await context('late')).entries, []);
+  held.resolve({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'a', name: 'acp_status', input: {} }] });
+  await pending;
+  assert.deepEqual((await context('late')).entries, []);
+});
+
+test('daily expiry clears the parent and agent sent contexts', async t => {
+  const day = 86_400_000;
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() });
+  const { root, context, send } = await conversation(t);
+  for (const id of ['expire', 'expire/worker']) {
+    assert.equal((await send(id, [{ role: 'user', content: id }])).status, 200);
+    assert.ok((await context(id)).version);
+  }
+  const folder = join(root, 'sessions', projectName(root), 'expire');
+  for (const dir of [folder, join(folder, 'agents', 'worker')]) {
+    const path = join(dir, 'meta.json');
+    const meta = JSON.parse(readFileSync(path, 'utf8')) as { lastUsed: string };
+    meta.lastUsed = new Date(Date.now() - 31 * day).toISOString();
+    writeFileSync(path, JSON.stringify(meta));
+  }
+  t.mock.timers.tick(day);
+  await t.waitFor(() => assert.ok(!existsSync(folder)));
+  for (const id of ['expire', 'expire/worker']) assert.deepEqual((await context(id)).entries, []);
+});
+
+test('the 21st capture evicts the least recently sent, including agents', async t => {
+  const { context, send } = await conversation(t);
+  for (const id of [...Array.from({ length: 19 }, (_, i) => `s${i}`), 's0/worker', 's0', 'last']) {
+    assert.equal((await send(id, [{ role: 'user', content: id }])).status, 200);
+  }
+  assert.ok((await context('s0')).version && (await context('s0/worker')).version);
+  assert.deepEqual((await context('s1')).entries, []);
+  assert.ok((await context('s2')).version && (await context('last')).version);
+});
+
+test('1 MB in 1000 messages is indexed once and polled without the entries', async t => {
+  const { send, read, context } = await conversation(t);
+  const messages = Array.from({ length: 1000 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${i}` + 'x'.repeat(1000) }));
+  assert.equal((await send('large', messages)).status, 200);
+  const start = performance.now();
+  const { entries, version } = await context('large');
+  const indexed = performance.now();
+  assert.ok(entries.length >= 1002);
+  await read(`large/sent/context?version=${version}`, 204);
+  t.diagnostic(`First read ${(indexed - start).toFixed(1)} ms, unchanged ${(performance.now() - indexed).toFixed(1)} ms`);
+});
 
 test('detail shows both folds, merged and inactive blocks, and a separate agent', async t => {
   const { read, data, store } = await setup(t);

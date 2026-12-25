@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { deleteSession, readSessions, refusals } from './sessions.ts';
+import type { sentContexts } from './engine/sent.ts';
 import { detail, type Config } from './detail.ts';
 import manifest from '../package.json' with { type: 'json' };
 
@@ -36,7 +37,7 @@ export function loadPage() {
 }
 
 export function control(req: IncomingMessage, res: ServerResponse, inFlight: number, stop: (res: ServerResponse) => void,
-  files?: ReturnType<typeof loadPage>, sessions?: { root: string; config: Config; busy: (id: string) => boolean; warn: (message: string) => void }) {
+  files?: ReturnType<typeof loadPage>, sessions?: { root: string; config: Config; sent: ReturnType<typeof sentContexts>; busy: (id: string) => boolean; warn: (message: string) => void }) {
   const { headers, method, url = '' } = req;
   const port = req.socket.localPort;
   function reply(status: number, body: object = {}) {
@@ -79,6 +80,14 @@ export function control(req: IncomingMessage, res: ServerResponse, inFlight: num
         ({ ...row, cwd: undefined, active: sessions.busy(row.id) }))), () => reply(500));
       return;
     }
+    const sent = /^\/_mc\/api\/sessions\/([\w-]{1,128}(?:\/[\w-]{1,128})?)\/sent\/context(?:\/(\d+))?(?:\?version=([a-f0-9-]{36}))?$/.exec(url);
+    if (sessions && method === 'GET' && sent) {
+      void sessions.sent.read(sent[1]!, sent[2], sent[3]).then(result => {
+        if (result === null) reply(204);
+        else reply(200, result);
+      }, () => reply(500));
+      return;
+    }
     const path = /^\/_mc\/api\/sessions\/([\w-]{1,128})(?:\/([\w-]{1,128}))?(?:\/blocks\/(b\d+)\/originals)?(?:\?version=([a-f0-9]{64}))?$/.exec(url);
     if (sessions && method === 'GET' && path) {
       void detail(sessions.root, sessions.config, () => res.destroyed, path[1]!, path[2], path[3], path[4]).then(result => {
@@ -94,7 +103,7 @@ export function control(req: IncomingMessage, res: ServerResponse, inFlight: num
     }
     const match = /^\/_mc\/api\/sessions\/([a-zA-Z0-9_-]{1,128})(\?confirm=1)?$/.exec(url);
     if (sessions && method === 'DELETE' && match) {
-      void deleteSession(match[1]!, !!match[2], sessions).then(() => reply(200), (error: unknown) => {
+      void deleteSession(match[1]!, !!match[2], { ...sessions, removed: sessions.sent.drop }).then(() => reply(200), (error: unknown) => {
         const reason = refusals.get(error);
         reply(reason === 'missing' ? 404 : reason ? 409 : 500, { reason });
       });

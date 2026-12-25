@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-25 · P4 step 4 · Sent context
+
+- **Summary:** A session's page shows what the model last received, in order, with the blocks in place and a size bar per kind.
+- **Changes:** new `src/engine/sent.ts`; `src/proxy.ts` (captures each round), `src/engine/host.ts` (names the block of each summary and the reference of each stored result), `src/store.ts` (`folderCheck`), `src/sessions.ts`, `src/control.ts`, `src/ui/detail.js`, `src/ui/style.css`, `tests/ui-detail.test.ts`, `tests/ui.test.ts`, `tests/status.test.ts` (allows the deliberate second probe of `mc status`, which failed the test under load); [web-ui.md](../arch/web-ui.md). Built by pi.
+- **Decisions:** the capture keeps references to the sent body, without copying text; entries are made and counted only when a page asks. Binary data becomes a placeholder with type and size. Tool results have no message reference, because the model sees none on them, except stored ones. Blocks that the last body did not hold yet are listed apart.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 347/349, 0 failures, 2 skipped; kernel tests 1706/1706. Three review rounds; the third found three display bugs, whose fixes were checked by the orchestrator only, as the user allowed. Bodies of five invented conversations (folds, a merge, a restart) are byte for byte those of `main` at c2c2985. Capturing 1,000 messages, 150 tools and a 10 MB PDF takes 1 to 4 ms.
+- **Issues and follow-ups:** indexing one 5 MB tool result of Chinese text blocks the proxy for 80 ms (1 MB: 12 ms), once per captured body and only while a page is open. The live tests were not run.
+
 ## 2026-12-25 · P4 step 3 · Session detail
 
 - **Summary:** A session's page shows its context size per request, its folds and blocks, the original messages and its subagents.

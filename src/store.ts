@@ -176,8 +176,16 @@ export function requestDirectory(sessionId: string, agentId: string | undefined,
   return inspect(parent).empty ? '' : metadata(parent).cwd;
 }
 
+// Keep only the folder identity, not the live store or its conversation, in the page cache.
+function folderCheck(folder: string, identity: ReturnType<typeof directory>) {
+  return () => {
+    const found = directory(folder);
+    return !!identity && found?.ino === identity.ino && found.birthtimeMs === identity.birthtimeMs;
+  };
+}
+
 export function openStore(sessionId: string, agentId: string | undefined, body: Body, warn: (message: string) => void,
-  root = dataRoot, side = false): Store & { reuse(body: Body, side: boolean): boolean } {
+  root = dataRoot, side = false): Store & { reuse(body: Body, side: boolean): boolean; folderCheck(): () => boolean } {
   if (!safe(sessionId) || (agentId !== undefined && !safe(agentId))) throw new Error('Invalid session or agent ID');
   const base = join(root, 'sessions');
   const { project, cwd } = projectOf(body);
@@ -192,6 +200,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
       folder = join(folder, 'agents', agentId);
     }
     let identity = directory(folder);
+    let present = folderCheck(folder, identity);
     const { empty, pending } = identity ? inspect(folder) : { empty: true, pending: [] };
     const existing = !empty;
     const meta = existing ? metadata(folder) : undefined;
@@ -216,8 +225,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
     let retired = false;
     function stillCurrent() {
       if (retired) return false;
-      const found = directory(folder);
-      retired = !identity || !found || found.ino !== identity.ino || found.birthtimeMs !== identity.birthtimeMs;
+      retired = !present();
       return !retired;
     }
     function checkFolder() {
@@ -244,6 +252,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
 
     return {
       current: saved?.session,
+      folderCheck: () => present,
       exportDir: resolve(folder, 'exports'),
       reuse(next, side) {
         try {
@@ -317,6 +326,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
           if (!identity) {
             mkdirSync(folder, { mode: 0o700, recursive: true });
             identity = directory(folder);
+            present = folderCheck(folder, identity);
           } else checkFolder();
           const metaPath = join(folder, 'meta.json');
           function checkCommit() {

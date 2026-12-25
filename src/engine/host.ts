@@ -1,5 +1,5 @@
 import {
-  activeBlocks, highestUsedIndex, createCore, defaultConfig, defaultCountTokens,
+  activeBlocks, summaryMessageId, highestUsedIndex, createCore, defaultConfig, defaultCountTokens,
   applyRetrieve, DEFAULT_CCR_CONFIG, noteRetrieval, storeCoveredOriginals,
   hideConsumedCompressCalls, parseCompressArgs, type CoreMessage,
 } from '#acp-kernel';
@@ -13,9 +13,10 @@ import { noOp, receipt, recovery } from './receipt.ts';
 import { inject, isOwnTool } from './inject.ts';
 import { finish } from './marks.ts';
 import { adopt, compact, history } from './adoption.ts';
-import { keepContent, newSession, snapshot, type Store } from './session.ts';
+import { keepContent, newSession, snapshot, type Session, type Store } from './session.ts';
 
 export type Body = AnthropicRequestBody;
+export type SentParts = WeakMap<object, { block: string; summary: string } | { ref: string }>;
 export interface Block { type: string; [key: string]: unknown }
 export interface OwnCall { id: string; name: string; json: string }
 
@@ -47,33 +48,44 @@ function extensions() {
       }
     }
   }
-  function render(messages: BiliMessage[], marks: Map<string, unknown>) {
-    if (!extras.size) return coreToAnthropic(messages, marks);
+  const sentParts: SentParts = new WeakMap();
+  function render(messages: BiliMessage[], marks: Map<string, unknown>, { blocks, messageRefs }: Session['state'], store?: Session['contentStore']) {
+    if (!extras.size && !blocks.length && !store) return coreToAnthropic(messages, marks);
+    const ids = new Map(blocks.map(b => [summaryMessageId(b.blockId), b]));
+    const stored = new Map<string, string>();
     const owners = new Map<object, object>();
     const enriched = messages.map(m => {
       const extra = extras.get(m.id);
-      if (!extra) return m;
+      const block = ids.get(m.id);
+      if (store && m.contentType === 'tool-result' && m.toolCallId && !m.rawAnthropicBlock) {
+        const ref = messageRefs.byRaw[m.id];
+        if (ref && store.byRef[ref]?.rawId === m.id) stored.set(m.toolCallId, ref);
+      }
+      if (!extra && !block) return m;
       if (m.rawAnthropicBlock && typeof m.rawAnthropicBlock === 'object') {
-        owners.set(m.rawAnthropicBlock, extra.message);
+        if (extra) owners.set(m.rawAnthropicBlock, extra.message);
         return m;
       }
       const content = coreToAnthropic([m], marks)[0]?.content;
       if (!Array.isArray(content) || !content.length) return m;
-      const rawAnthropicBlock = { ...extra.block, ...content[0] };
-      owners.set(rawAnthropicBlock, extra.message);
+      const rawAnthropicBlock = { ...extra?.block, ...content[0] };
+      if (extra) owners.set(rawAnthropicBlock, extra.message);
+      if (block) sentParts.set(rawAnthropicBlock, { block: block.blockId, summary: block.summary });
       return { ...m, contentType: 'text' as const, rawAnthropicBlock };
     });
     const result = coreToAnthropic(enriched, marks);
     for (const message of result) {
       if (!Array.isArray(message.content)) continue;
       for (const block of message.content) {
+        const ref = block.type === 'tool_result' && stored.get(block.tool_use_id);
+        if (ref) sentParts.set(block, { ref });
         const owner = owners.get(block);
         if (owner) Object.defineProperties(message, Object.getOwnPropertyDescriptors(owner));
       }
     }
     return result;
   }
-  return { remember, render };
+  return { remember, render, sentParts };
 }
 
 // billion-context reasoning-drop.ts: plan against the original call/result pairs, before folding removes them.
@@ -191,7 +203,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const marks = current.mark(original, turn.messages, cacheControls, common.system);
     const added = new Set<unknown>();
     for (const [id, mark] of marks.cacheControls) if (!cacheControls.has(id)) added.add(mark);
-    const render = (view: BiliMessage[]) => wire.render(project ? project(view, current.state.messageRefs.byRaw) : view, marks.cacheControls);
+    const render = (view: BiliMessage[]) => wire.render(project ? project(view, current.state.messageRefs.byRaw) : view, marks.cacheControls, current.state, content());
     const messages = render(turn.messages);
     const outbound = nudge.append(messages, turn, config, current.held, images);
     const body = finish({ ...common, system: marks.system, messages: outbound }, original.messages, added);
@@ -297,7 +309,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     }
 
     return {
-      body,
+      body, sentParts: wire.sentParts,
       isOwnTool: (name: unknown) => isOwnTool(name, largeResults, images),
       /** Only the initial request can carry the nudge, never a loop retry. */
       response(status: number) {

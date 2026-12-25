@@ -34,6 +34,7 @@ renamed.
 | `src/ui/index.html`, `src/ui/style.css`, `src/ui/icon.svg` | The page's frame and look | — | [web-ui.md](arch/web-ui.md) |
 | `src/detail.ts`, `src/detail-worker.ts` | One session's data for the page, read in a worker thread | `detail` | [web-ui.md](arch/web-ui.md) |
 | `src/engine/detail.ts` | Samples, folds, blocks and originals out of a saved state | `savedDetail` | [web-ui.md](arch/web-ui.md) |
+| `src/engine/sent.ts` | The last body sent per session, in memory | `sentContexts` | [web-ui.md](arch/web-ui.md) |
 | `src/ui/detail.js` | The session page | `detail` | [web-ui.md](arch/web-ui.md) |
 | `src/ui/chart.js`, `src/ui/chart.css` | The context size chart | `chart` | [web-ui.md](arch/web-ui.md) |
 | `src/ui/app.js` | Tabs, the proxy's state, refreshing, the Sessions view | `poll` | [web-ui.md](arch/web-ui.md) |
@@ -69,7 +70,7 @@ renamed.
 | `tests/lifetime.test.ts` | Start, stop, the control address and the logs, with real background proxies | — | [lifetime.md](arch/lifetime.md) |
 | `tests/ui-access.test.ts` | Who may read the page and its data | — | [web-ui.md](arch/web-ui.md) |
 | `tests/ui.test.ts` | The page in a real browser | — | [web-ui.md](arch/web-ui.md) |
-| `tests/ui-detail.test.ts` | The session detail data and its worker queue | — | [web-ui.md](arch/web-ui.md) |
+| `tests/ui-detail.test.ts` | The session detail data, its worker queue and the sent context | — | [web-ui.md](arch/web-ui.md) |
 | `tests/ui-fixture.ts` | An invented session with merged blocks and a subagent | `mergedSession` | [web-ui.md](arch/web-ui.md) |
 | `tests/browser.ts` | Drives the installed Chrome or Edge | `withBrowser` | [web-ui.md](arch/web-ui.md) |
 | `tests/proxy.test.ts` | Forwarding against local servers: bytes, headers, streaming, cancel, errors, upstream proxy | — | [forwarding.md](arch/forwarding.md) |

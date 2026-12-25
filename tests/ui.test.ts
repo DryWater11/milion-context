@@ -4,6 +4,7 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
 import { createEngine } from '../src/engine/host.ts';
 import { snapshot } from '../src/engine/session.ts';
@@ -173,6 +174,13 @@ test('Sessions filters projects, shows labels as text and refuses deletion durin
   assert.equal(await tab.evaluate(`document.querySelector('details').open`), false);
   await tab.evaluate(`document.querySelector('details summary').click()`);
   await tab.wait(`${list}.includes('Inspect files')`);
+  await tab.evaluate(`location.hash = '#sessions/${id}/worker'`);
+  await tab.wait(`document.querySelector('.sent button.conversation')?.innerText.includes('Inspect files')`);
+  await tab.evaluate(`document.querySelector('.sent button.conversation').click()`);
+  await tab.wait(`document.querySelector('article pre')?.textContent.includes('Inspect files')`);
+  await tab.evaluate('history.back()');
+  await tab.wait(filtered);
+  await tab.evaluate(`document.querySelector('details').open = true`);
   await tab.evaluate(`{
     const original = window.fetch;
     window.fetch = (...args) => {
@@ -266,6 +274,130 @@ test('a fold stays with its request across a side reply and disappears with its 
   await tab.wait(`document.querySelector('main').innerText.includes('Last 1200 requests') && !${mark}`);
 }));
 
+test('mixed tool replies show pending blocks and keep the summary that was actually sent', t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  const short = 'Completed the work and recorded the details in the report.';
+  const long = `${short} The report is ready for review.`;
+  const mixed = (summary: string) => ({ stop_reason: 'tool_use', content: [
+    ...(summary === short ? [{ type: 'tool_use', name: 'decompress', id: 'd', input: { blockId: 'b1' } }] : []),
+    { type: 'tool_use', name: 'compress', id: 'c', input: { content: `m00002–m00002 Report\n${summary}` } },
+    { type: 'tool_use', name: 'Read', id: 'r', input: {} },
+  ] });
+  const replies = [mixed(long), mixed(short)];
+  const seen: string[] = [];
+  const fake = createServer((req, res) => void text(req).then(body => {
+    seen.push(body);
+    res.end(JSON.stringify(replies.shift() ?? { stop_reason: 'end_turn', content: [] }));
+  }));
+  const upstream = createUpstream(await listen(fake));
+  const server = createProxy(upstream, () => {}, undefined, root);
+  t.after(() => { server.shutdown(); upstream.destroy(); fake.close(); });
+  const url = await listen(server);
+  const messages = Array.from({ length: 21 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Original ${i} ` + 'x'.repeat(6000) }));
+  async function send() {
+    const res = await fetch(new URL('/v1/messages', url), { method: 'POST', headers: {
+      'x-claude-code-session-id': 'mixed', 'x-claude-code-request-class': 'main',
+    }, body: JSON.stringify({ model: 'test', system: `cwd: ${root}`, messages }) });
+    assert.equal(res.status, 200, await res.text());
+  }
+  await send();
+  assert.equal(seen.length, 1);
+  await tab.open(new URL('/_mc/ui#sessions/mixed', url).href);
+  const article = `document.querySelector('article')?.innerText`;
+  const summary = `document.querySelector('article pre')?.textContent`;
+  await tab.wait(`${article}?.includes('take effect with the next request')`);
+  assert.equal(await tab.evaluate(`!document.querySelector('.sent [data-block]') && document.querySelector('.sizes').innerText.includes('Block summaries 0')`), true);
+  await tab.evaluate(`document.querySelector('[aria-label="Show block b1"]').focus()`);
+  await tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter' });
+  await tab.wait(`${summary} === '${long}' && document.querySelector('[data-block="b1"]').ariaPressed === 'true'`);
+  await send();
+  assert.equal(seen.length, 2);
+  const wire = JSON.parse(seen[1]!) as { messages: { content: { text?: string }[] | string }[] };
+  const sent = wire.messages.flatMap(m => typeof m.content === 'string' ? [m.content] : m.content.map(b => b.text)).find(s => s?.includes(long));
+  assert.ok(sent);
+  await tab.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await tab.wait(`${article}.includes('rewritten') && ${summary} === ${JSON.stringify(sent)} && document.querySelector('.sent [data-block="b1"]') !== null`);
+  await tab.evaluate(`[...document.querySelectorAll('article button')].find(b => b.innerText === 'Show original messages').click()`);
+  await tab.wait(`${article}.includes('Original 1 ')`);
+  await send();
+  await tab.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await tab.wait(`${summary}.includes('${short}') && !${summary}.includes('${long}') && !${article}.includes('rewritten') && ${article}.includes('Original 1 ')`);
+}));
+
+test('sent context keeps a selection across new rounds, not at a reused index', t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  const { store, data } = mergedSession(root);
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  await tab.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 700, deviceScaleFactor: 1, mobile: false });
+  await tab.open(new URL('/_mc/ui', await listen(server)).href);
+  // Change only the upstream round, leaving the saved detail at the same version.
+  await tab.evaluate(`{
+    const fetch = window.fetch;
+    window.version = crypto.randomUUID();
+    window.reads = [];
+    window.entries = [
+      {kind:'system', key:'s', tokens:20, preview:'Hidden prompt'},
+      {kind:'tools', key:'t', tokens:30, preview:'Hidden definitions'},
+      {kind:'conversation', key:'a', tokens:10, role:'user', ref:'m00001', preview:'<em>Hello</em>'},
+      {kind:'block', key:'b', tokens:40, block:'b3'},
+      {kind:'call', key:'c', tokens:15, role:'assistant', tool:'Read', preview:'file'},
+      {kind:'result', key:'r', tokens:55, role:'user', tool:'Read', preview:'image/png (38 bytes)'},
+      ...Array.from({length:1000}, (_, i) => ({kind:'conversation', role:'user', key:'msg'+i, tokens:2, preview:'Line '+i}))
+    ];
+    window.fetch = (url, options) => {
+      const {pathname, searchParams} = new URL(url, location.href);
+      const path = '/_mc/api/sessions/review/sent/context';
+      if (!pathname.startsWith(path)) return fetch(url, options);
+      const same = searchParams.get('version') === version;
+      if (pathname === path) return Promise.resolve(same ? new Response(null, {status:204}) : Response.json({version, entries}));
+      const entry = entries[Number(pathname.slice(path.length + 1))];
+      reads.push(entry.key);
+      return Promise.resolve(Response.json(!same || entry.key === 'c' ? {gone:true} : {text:entry.block ? '<em>Combined</em>' : 'Full <em>'+entry.key+'</em>'}));
+    };
+    location.hash = '#sessions/review';
+  }`);
+  const text = `document.querySelector('article')?.innerText`;
+  const rows = `document.querySelectorAll('.columns > :first-child button')`;
+  await tab.wait(`${rows}.length === 1006 && ${text}.includes('<em>Combined</em>')`);
+  assert.deepEqual(await tab.evaluate('reads'), ['b']);
+  assert.equal(await tab.evaluate(`${text}.includes('estimated') && ${text}.includes('Free ') &&
+    ${text}.includes('Conversation and tool calls ' + (2025).toLocaleString()) && !${text}.includes('Hidden') && !document.querySelector('article em')`), true);
+  for (const [index, value] of ['System prompt', 'Tool definitions', '<em>Hello</em>', 'Topic b3', 'Tool call · Read', 'image/png (38 bytes)'].entries()) {
+    assert.equal(await tab.evaluate(`${rows}[${index}].innerText.includes('${value}')`), true);
+  }
+  await tab.evaluate(`${rows}[1].click()`);
+  await tab.wait(`${text}.includes('Full <em>t</em>') && !document.querySelector('article em')`);
+  await tab.evaluate(`${rows}[4].click()`);
+  await tab.wait(`${text}.includes('no longer')`);
+  await tab.evaluate(`document.querySelector('article summary').click(); ${rows}[1005].focus(); ${rows}[1005].click()`);
+  await tab.wait(`${text}.includes('Full <em>msg999</em>') && scrollY > 0`);
+  const refresh = (change: string) => tab.evaluate(`${change}; version = crypto.randomUUID(); document.dispatchEvent(new Event('visibilitychange'))`);
+  await refresh(`window.topBefore = scrollY; entries.splice(2, 0, {...entries[2], key:'new'})`);
+  await tab.wait(`${rows}.length === 1007`);
+  assert.equal(await tab.evaluate(`document.activeElement === ${rows}[1006] && document.activeElement.getAttribute('aria-pressed') === 'true' &&
+    scrollY === topBefore && document.querySelector('article details').open && ${text}.includes('Full <em>msg999</em>')`), true);
+  assert.deepEqual(await tab.evaluate('reads'), ['b', 't', 'c', 'msg999']);
+  await refresh(`entries[1006] = {...entries[1006], key:'replacement', preview:'New text'}`);
+  await tab.wait(`${text}.includes('New text') && ${text}.includes('no longer') && !${text}.includes('Full <em>msg999</em>')`);
+  await tab.send('Emulation.setDeviceMetricsOverride', { width: 400, height: 640, deviceScaleFactor: 1, mobile: false });
+  await tab.evaluate(`${rows}[4].click()`);
+  await tab.wait(`${text}.includes('<em>Combined</em>')`);
+  assert.equal(await tab.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
+  await tab.evaluate(`document.querySelector('article details').open = false;
+    [...document.querySelectorAll('article button')].find(b => b.innerText === 'Show original messages').click()`);
+  await tab.wait(`${text}.includes('Original second')`);
+  const kept = `document.activeElement.matches('[data-block="b3"][aria-pressed="true"]') && ${text}.includes('Original second')`;
+  await tab.evaluate(`${rows}[4].focus(); window.previous = entries; entries = []; version = ''; document.dispatchEvent(new Event('visibilitychange'))`);
+  await tab.wait(`${text}.includes('next request') && ${kept}`);
+  await refresh('entries = previous');
+  await tab.wait(`${rows}.length === 1007 && ${kept}`);
+  data.state.blocks[2]!.active = false;
+  store.save(data);
+  await refresh('entries.splice(4, 1)');
+  await tab.wait(`document.activeElement.closest('details[open]') && ${kept}`);
+}));
+
 test('session detail keeps the selected fold, originals and zoom across saves', t => withBrowser(t, async tab => {
   const root = tempRoot(t);
   const { store, data } = mergedSession(root);
@@ -295,6 +427,7 @@ test('session detail keeps the selected fold, originals and zoom across saves', 
   await refresh();
   await tab.wait(`location.hash === '#sessions/review' && ${text}.includes('<em>Combined</em>')`);
   assert.equal(await tab.evaluate(`!document.querySelector('main em') && document.documentElement.scrollWidth <= innerWidth`), true);
+  assert.equal(await tab.evaluate(`${text}.includes('next request')`), true);
   assert.equal(await tab.evaluate(`performance.getEntriesByType('resource').some(e => e.name.endsWith('/originals'))`), false);
   await click('Show original messages');
   await tab.wait(`${text}.includes('Original second')`);

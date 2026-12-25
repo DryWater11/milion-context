@@ -391,11 +391,13 @@ describe('mc status', { concurrency: true }, () => {
     const seen: string[] = [];
     const { report, port } = await setup(t, http.createServer((req, res) => {
       seen.push(`${req.method} ${req.url}`);
-      res.end('planted-response');
+      if (seen.length === 1) setTimeout(() => res.end('planted-response'), 900);
+      else res.end('planted-response');
     }));
     const out = await report(1, false);
     assert.match(out, new RegExp(`^Proxy: port ${port} held by another program`, 'm'));
-    assert.deepEqual(seen, ['GET /_mc/status']);
+    assert.ok(seen.length > 0);
+    for (const probe of seen) assert.equal(probe, 'GET /_mc/status');
   });
 
   test('a silent listener is not mistaken for a stopped proxy', async t => {

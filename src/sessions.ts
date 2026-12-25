@@ -233,7 +233,7 @@ async function clean(trash: string, warn: Warn) {
   }
 }
 
-async function remove(folder: string, trash: string, check: () => void) {
+async function remove(folder: string, trash: string, check: () => void, removed?: (id: string) => void) {
   if (!directory(trash)) mkdirSync(trash, { mode: 0o700 });
   const dest = join(trash, randomUUID());
   const original = checkSession(folder);
@@ -245,11 +245,12 @@ async function remove(folder: string, trash: string, check: () => void) {
     check();
   }
   for (const delay of renameAttempts(folder, dest, beforeRename)) await wait(delay);
+  removed?.(basename(folder));
   try { rmdirSync(dirname(folder)); } catch { /* Other sessions may still use this project. */ }
   await erase(dest);
 }
 
-export async function deleteSession(prefix: string, force: boolean, web?: { root: string; busy: Busy; warn: Warn }) {
+export async function deleteSession(prefix: string, force: boolean, web?: { root: string; busy: Busy; warn: Warn; removed?: (id: string) => void }) {
   if (!validPrefix(prefix)) throw new Error('Invalid session ID.');
   const root = web?.root ?? dataRoot;
   const trash = join(root, '.trash');
@@ -263,11 +264,11 @@ export async function deleteSession(prefix: string, force: boolean, web?: { root
     if (force) return;
     const last = lastUse(entry.folder);
     if (last > Date.now() - hour) throw web ? recent : new Error(`Last used ${local(last)}. Use --force to delete this session.`);
-  });
+  }, web?.removed);
   return `Deleted session ${entry.shortId}.`;
 }
 
-export function scheduleExpiry(root = dataRoot, days: () => number, busy: Busy, warn: Warn) {
+export function scheduleExpiry(root = dataRoot, days: () => number, busy: Busy, warn: Warn, removed?: (id: string) => void) {
   let stopped = false;
   async function expire() {
     await yieldTurn();
@@ -285,7 +286,7 @@ export function scheduleExpiry(root = dataRoot, days: () => number, busy: Busy, 
         if (!expired()) continue;
         await remove(folder, trash, () => {
           if (!expired()) throw inUse;
-        });
+        }, removed);
       } catch (error) {
         if (error !== inUse) warn(`Could not expire session ${id.slice(0, 8)}: ${reason(error)}`);
       }
