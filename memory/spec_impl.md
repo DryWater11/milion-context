@@ -188,8 +188,9 @@ button, access from other machines, languages other than English.
 2. **done 2026-12-25** Sessions: one reader shared with `mc sessions`, which yields between folders; the label; list, project filter, delete · one-way (`label` in `meta.json`) · blocked by: 1 · verify:
    `node --test tests/session-commands.test.ts tests/sessions.test.ts tests/ui.test.ts`, with cases for a label after `/compact`, a delete during a request, and a trace search that includes the label
    → list, filter and delete in the page, tests 319/321; open: one `mc status` test failed once under load
-3. Session detail from saved state: chart, blocks, originals, subagents · two-way · blocked by: 2 · verify: `node --test tests/ui-detail.test.ts tests/ui.test.ts`, with
+3. **done 2026-12-25** Session detail from saved state: chart, blocks, originals, subagents · two-way · blocked by: 2 · verify: `node --test tests/ui-detail.test.ts tests/ui.test.ts`, with
    cases for a merged block, a damaged session, summary text that contains HTML, and a reply that keeps streaming while a 50 MB session is opened
+   → chart, blocks, originals and subagents in the page, tests 334/336; open: not tried with a screen reader
 4. Sent context: captured in memory, shown in order with blocks in place, and the size bar · two-way · blocked by: 3 · verify: `node --test tests/ui-detail.test.ts tests/ui.test.ts`; the
    entries match the body the fake model received, the 21st session drops the oldest, and nothing of it is written to disk
 5. Config: view and edit · two-way · blocked by: 1 · verify: `node --test tests/config.test.ts tests/ui.test.ts`, with cases for a changed file, a broken file, a new project file, a model

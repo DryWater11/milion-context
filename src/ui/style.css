@@ -87,6 +87,33 @@ dialog { width: min(420px, 92%); padding: 20px; }
 dialog::backdrop { background: #0007; }
 dialog h2 { margin: 0 0 12px; font-size: 18px; }
 dialog button + button { margin-left: 8px; }
+main a { color: inherit; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+main a:hover { color: var(--accent); }
+article { overflow-wrap: anywhere; }
+article > .delete { float: right; margin-left: 12px; }
+article h1 { margin: 12px 0 4px; }
+article h1 + div, article h2 + div, [data-block] span { font-size: 13px; color: var(--soft); }
+article h2 { margin: 0 0 10px; font-size: 15px; }
+.columns:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 16px; align-items: start; }
+.columns > :first-child, .columns > :last-child > * {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  margin: 0 0 12px;
+}
+.columns > :last-child { position: sticky; top: 12px; }
+.columns a, [data-block] span { display: block; }
+.columns a { padding: 6px 0; }
+[data-block] { display: block; width: 100%; text-align: left; border: none; border-bottom: 1px solid var(--line); border-radius: 0; padding: 8px 10px; }
+[data-block][aria-pressed=true] { background: color-mix(in srgb, var(--accent) 14%, var(--card)); box-shadow: inset 3px 0 var(--accent); }
+[data-block][aria-pressed=true] b { font-weight: 700; }
+.columns button[data-key^=merged] { margin: 6px 4px 0 0; padding: 2px 6px; }
+.columns pre { white-space: pre-wrap; font: 13px/1.5 Consolas, monospace; max-height: 50vh; overflow: auto; }
+@media (max-width: 850px) {
+  .columns:not([hidden]) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .columns > :last-child { position: static; }
+}
 @media (max-width: 680px) {
   header { padding: 12px 16px 0; gap: 4px 12px; }
   nav { order: 1; width: 100%; }

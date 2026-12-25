@@ -18,10 +18,20 @@ import { tempRoot } from './temp.ts';
 const cli = join(import.meta.dirname, '..', 'src', 'cli.ts');
 const headers = { 'x-mc-control': '1' };
 
-async function listen(server: http.Server) {
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  return (server.address() as AddressInfo).port;
+// Keep ports handed off to the CLI below Windows' dynamic range (49152–65535),
+// so parallel listen(0) calls cannot take them after the probe closes.
+let nextPort = 30000;
+async function listen(server: http.Server, handoff = false) {
+  while (!handoff || nextPort < 31000) {
+    server.listen(handoff ? nextPort++ : 0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      return (server.address() as AddressInfo).port;
+    } catch (error) {
+      if (!handoff || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+    }
+  }
+  throw new Error('No free lifetime test port');
 }
 
 async function setup(t: TestContext, server?: http.Server, settings = {}) {
@@ -38,7 +48,7 @@ async function setup(t: TestContext, server?: http.Server, settings = {}) {
   const home = tempRoot(t);
   const cwd = join(home, 'caller');
   mkdirSync(cwd);
-  const port = await listen(listener);
+  const port = await listen(listener, !server);
   if (!server) await new Promise<void>(resolve => listener.close(() => resolve()));
   const config = join(home, '.config', 'milion-context');
   mkdirSync(config, { recursive: true });

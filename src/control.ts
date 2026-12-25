@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { deleteSession, readSessions, refusals } from './sessions.ts';
+import { detail, type Config } from './detail.ts';
 import manifest from '../package.json' with { type: 'json' };
 
 // Reserve aliases too, but only dispatch the literal endpoints. Never normalize forwarded URLs.
@@ -26,6 +27,7 @@ export function loadPage() {
   const files = new Map<string, { type: string; body: Buffer }>();
   for (const [name, type] of Object.entries({
     'index.html': 'text/html', 'style.css': 'text/css', 'app.js': 'text/javascript', 'icon.svg': 'image/svg+xml',
+    'chart.js': 'text/javascript', 'chart.css': 'text/css', 'detail.js': 'text/javascript',
   })) {
     const path = name === 'index.html' ? '/_mc/ui' : `/_mc/ui/${name}`;
     files.set(path, { type, body: readFileSync(new URL(`./ui/${name}`, import.meta.url)) });
@@ -34,7 +36,7 @@ export function loadPage() {
 }
 
 export function control(req: IncomingMessage, res: ServerResponse, inFlight: number, stop: (res: ServerResponse) => void,
-  files?: ReturnType<typeof loadPage>, sessions?: { root: string; busy: (id: string) => boolean; warn: (message: string) => void }) {
+  files?: ReturnType<typeof loadPage>, sessions?: { root: string; config: Config; busy: (id: string) => boolean; warn: (message: string) => void }) {
   const { headers, method, url = '' } = req;
   const port = req.socket.localPort;
   function reply(status: number, body: object = {}) {
@@ -75,6 +77,19 @@ export function control(req: IncomingMessage, res: ServerResponse, inFlight: num
       if (process.platform === 'win32') res.setHeader('X-MC-Ignore-Project-Case', '1');
       void readSessions(sessions.root).then(rows => reply(200, rows.map(row =>
         ({ ...row, cwd: undefined, active: sessions.busy(row.id) }))), () => reply(500));
+      return;
+    }
+    const path = /^\/_mc\/api\/sessions\/([\w-]{1,128})(?:\/([\w-]{1,128}))?(?:\/blocks\/(b\d+)\/originals)?(?:\?version=([a-f0-9]{64}))?$/.exec(url);
+    if (sessions && method === 'GET' && path) {
+      void detail(sessions.root, sessions.config, () => res.destroyed, path[1]!, path[2], path[3], path[4]).then(result => {
+        if (res.destroyed) return;
+        if (result === undefined) return reply(404);
+        if (result === null) return reply(204);
+        if (result instanceof Uint8Array) {
+          res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(result);
+        } else reply(200, result);
+      }, () => reply(500));
       return;
     }
     const match = /^\/_mc\/api\/sessions\/([a-zA-Z0-9_-]{1,128})(\?confirm=1)?$/.exec(url);

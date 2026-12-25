@@ -7,6 +7,15 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-25 · P4 step 3 · Session detail
+
+- **Summary:** A session's page shows its context size per request, its folds and blocks, the original messages and its subagents.
+- **Changes:** new `src/detail.ts`, `src/detail-worker.ts`, `src/engine/detail.ts`, `src/ui/detail.js`, `src/ui/chart.js`, `src/ui/chart.css`, `tests/ui-detail.test.ts`, `tests/ui-fixture.ts`; `src/engine/host.ts` and `src/engine/status.ts` (a fold saves
+  its block IDs and its request), `src/config.ts` (limits without blocking), `src/sessions.ts`, `src/store.ts`, `src/control.ts`, `src/ui/app.js`, `tests/lifetime.test.ts` (ports outside the dynamic range); [web-ui.md](../arch/web-ui.md). Built by pi.
+- **Decisions:** saved state is read in a worker thread, one at a time in the whole proxy. `blockIds` and `sampleId` on a saved fold are optional: the version on `main` loads and keeps them, and folds without them are matched by time. The chart has one red line per request, even when it had several folds.
+- **Results:** typecheck 0 errors; lint 0 findings; tests 334/336, 0 failures, 2 skipped; kernel tests 1706/1706. Three review rounds; the third found three display bugs, whose fixes were checked by the orchestrator only, as the user allowed. Looked at with invented data in light, dark and at 400 px.
+- **Issues and follow-ups:** `mc ui`'s start test failed once with a busy port; the race between two tests was reproduced and closed, but not proven to be that failure. Not tried with a screen reader. The live tests were not run.
+
 ## 2026-12-25 · P4 step 2 · Sessions
 
 - **Summary:** The page lists the saved sessions with a readable label, filters them by project and deletes them.

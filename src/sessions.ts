@@ -3,8 +3,8 @@ import { lstatSync, mkdirSync, readdirSync, rmdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { setImmediate as yieldTurn, setTimeout as wait } from 'node:timers/promises';
-import { asyncProjectRoot, projectRoot } from './config.ts';
-import { dataRoot, directories, directory, metadata, projectName, renameAttempts, safe, validPrefix } from './store.ts';
+import { asyncProjectRoot, projectLookups, projectRoot } from './config.ts';
+import { dataRoot, directories, directory, metadata, projectName, renameAttempts, safe, stateStamp, validPrefix } from './store.ts';
 
 const hour = 3_600_000, day = 24 * hour;
 type Warn = (message: string) => void;
@@ -58,7 +58,7 @@ function checkSession(folder: string) {
   return stat;
 }
 
-function* describe(folder: string, size = false) {
+function* describe(folder: string, size = false, agentId?: string) {
   const id = basename(folder);
   let damaged = false;
   function info(path: string, agent?: string) {
@@ -71,17 +71,25 @@ function* describe(folder: string, size = false) {
     }
     damaged = true;
   }
-  const main = info(folder);
+  const parent = info(folder);
+  if (agentId) {
+    const dir = join(folder, 'agents');
+    folder = join(dir, agentId);
+    if (!directories(dir).includes(folder)) throw missing;
+    damaged = false;
+  }
+  const main = agentId ? info(folder, agentId) : parent;
   let last = main ? Date.parse(main.lastUsed) : -Infinity;
-  let cwd = main?.cwd, model = main?.model;
+  const configCwd = main?.cwd || parent?.cwd || '';
+  let cwd = configCwd, model = main?.model;
   const agents = [];
   const dir = join(folder, 'agents');
-  if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+  if (!agentId && lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
     for (const path of directories(dir)) {
       if (size) yield path;
       const id = basename(path);
       const agent = info(path, id);
-      if (size) agents.push({ id, label: agent?.label, model: agent?.model, damaged: !agent,
+      if (size && safe(id)) agents.push({ id, label: agent?.label, model: agent?.model, damaged: !agent,
         lastUse: agent ? Date.parse(agent.lastUsed) : (yield* files(path)).newest });
       if (!agent) continue;
       cwd ||= agent.cwd;
@@ -91,7 +99,7 @@ function* describe(folder: string, size = false) {
   }
   const stats = size || damaged ? yield* files(folder) : undefined;
   if (damaged) last = Math.max(last, stats!.newest);
-  return { last, cwd, model, label: main?.label, damaged, bytes: stats?.bytes ?? 0,
+  return { last, cwd, configCwd, model, created: main?.created, label: main?.label, damaged, bytes: stats?.bytes ?? 0,
     agents: agents.sort((a, b) => b.lastUse - a.lastUse) };
 }
 
@@ -127,13 +135,15 @@ function readable(bytes: number) {
   return `${bytes.toFixed(1)} TiB`;
 }
 
-async function scan(root: string, skipUnreadable: boolean) {
+async function scan(root: string, skipUnreadable: boolean, target?: string, agentId?: string) {
   const rows = [];
   for (const { folder, id, shortId } of inventory(root, skipUnreadable ? () => {} : undefined)) {
+    if (target && id !== target) continue;
     await yieldTurn();
     try {
       checkSession(folder);
-      const walk = describe(folder, true);
+      const stamp = target && stateStamp(folder, agentId).stamp;
+      const walk = describe(folder, true, agentId);
       let step = walk.next();
       while (!step.done) {
         await yieldTurn();
@@ -143,9 +153,10 @@ async function scan(root: string, skipUnreadable: boolean) {
         for (const dir of parents.reverse()) if (!directory(dir)) throw changed;
         step = walk.next();
       }
-      const { last, cwd, model, label, damaged, bytes, agents } = step.value;
+      const { last, cwd, model, label, created, damaged, bytes, agents } = step.value;
       const project = basename(dirname(folder));
-      rows.push({ id, shortId, cwd, project, model, label, damaged, lastUse: last, size: bytes, agents });
+      rows.push({ id, shortId, cwd, project, model, label, damaged, lastUse: last, size: bytes, agents,
+        ...(target && { created, agentId, folder, stamp, configCwd: step.value.configCwd }) });
     } catch (error) {
       if (!skipUnreadable) throw error;
     }
@@ -157,8 +168,8 @@ async function scan(root: string, skipUnreadable: boolean) {
 type Listener = (project?: string) => void;
 const pending = new Map<string, Set<Listener>>();
 
-export async function readSessions(root: string) {
-  const rows = await scan(root, true);
+export async function readSessions(root: string, target?: string, agentId?: string) {
+  const rows = await scan(root, true, target, agentId);
   const paths = new Set(rows.flatMap(row => row.cwd ? [row.cwd] : []));
   const projects = new Map<string, string>();
   const waiting = new Map<string, Listener>();
@@ -166,7 +177,7 @@ export async function readSessions(root: string) {
   function schedule() {
     const queue = paths.values();
     const shared = [...pending.keys()].filter(cwd => paths.has(cwd));
-    while (shared.length || (paths.size && pending.size < 2)) {
+    while (shared.length || (paths.size && projectLookups < 2)) {
       const cwd = shared.pop() ?? queue.next().value!;
       const listeners = pending.get(cwd) ?? new Set<Listener>();
       if (!pending.has(cwd)) {

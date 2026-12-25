@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { hydrate, type Snapshot, type Store } from './engine/session.ts';
@@ -81,10 +81,17 @@ interface Meta {
   chain: Snapshot['chain'];
 }
 
-function read(folder: string, file: string) {
+function read(folder: string, file: string, expected?: string) {
   const path = join(folder, file);
   if (!lstatSync(path).isFile()) throw new Error(`Not a regular file: ${path}`);
-  return readFileSync(path);
+  if (!expected) return readFileSync(path);
+  // The path may have been replaced between the proxy's check and the worker opening it.
+  const fd = openSync(path, 'r');
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || stamp(stat) !== expected) throw new Error('Session changed');
+    return readFileSync(fd);
+  } finally { closeSync(fd); }
 }
 
 // A child agent can arrive first. An interrupted first save can also leave
@@ -113,8 +120,22 @@ export function metadata(folder: string): Meta {
   return m;
 }
 
-function load(folder: string) {
-  const raw = read(folder, 'state.json');
+function stamp(s: import('node:fs').BigIntStats) {
+  return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+}
+
+export function stateStamp(folder: string, agentId?: string) {
+  const project = dirname(folder), sessions = dirname(project);
+  const path = agentId ? join(folder, 'agents', agentId) : folder;
+  for (const dir of [dirname(sessions), sessions, project, folder, ...(agentId ? [join(folder, 'agents'), path] : [])]) {
+    if (!directory(dir)) throw new Error('Missing folder');
+  }
+  const s = lstatSync(join(path, 'state.json'), { bigint: true, throwIfNoEntry: false });
+  return { path, stamp: s ? stamp(s) : '-' };
+}
+
+export function load(folder: string, expected?: string) {
+  const raw = read(folder, 'state.json', expected);
   let parsed: Snapshot & { version: number; digest: string };
   try { parsed = JSON.parse(raw.toString()) as typeof parsed; }
   catch (error) { throw new Error(`Unreadable state.json: ${String(error)}`, { cause: error }); }

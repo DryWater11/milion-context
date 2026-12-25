@@ -32,6 +32,10 @@ renamed.
 | `src/lifetime.ts` | `mc start`, `mc stop` and `mc ui`; asks the running proxy who it is | `start`, `stop`, `status`, `openUI` | [lifetime.md](arch/lifetime.md) |
 | `src/control.ts` | The control address `/_mc/` inside the proxy; serves the page and its data | `control`, `reserved`, `loadPage` | [lifetime.md](arch/lifetime.md) |
 | `src/ui/index.html`, `src/ui/style.css`, `src/ui/icon.svg` | The page's frame and look | — | [web-ui.md](arch/web-ui.md) |
+| `src/detail.ts`, `src/detail-worker.ts` | One session's data for the page, read in a worker thread | `detail` | [web-ui.md](arch/web-ui.md) |
+| `src/engine/detail.ts` | Samples, folds, blocks and originals out of a saved state | `savedDetail` | [web-ui.md](arch/web-ui.md) |
+| `src/ui/detail.js` | The session page | `detail` | [web-ui.md](arch/web-ui.md) |
+| `src/ui/chart.js`, `src/ui/chart.css` | The context size chart | `chart` | [web-ui.md](arch/web-ui.md) |
 | `src/ui/app.js` | Tabs, the proxy's state, refreshing, the Sessions view | `poll` | [web-ui.md](arch/web-ui.md) |
 | `src/logs.ts` | The background proxy's daily log files | `createLogs` | [lifetime.md](arch/lifetime.md) |
 | `src/upstream.ts` | The upstream client, the only module with outbound connections | `createUpstream` | [forwarding.md](arch/forwarding.md) |
@@ -65,6 +69,8 @@ renamed.
 | `tests/lifetime.test.ts` | Start, stop, the control address and the logs, with real background proxies | — | [lifetime.md](arch/lifetime.md) |
 | `tests/ui-access.test.ts` | Who may read the page and its data | — | [web-ui.md](arch/web-ui.md) |
 | `tests/ui.test.ts` | The page in a real browser | — | [web-ui.md](arch/web-ui.md) |
+| `tests/ui-detail.test.ts` | The session detail data and its worker queue | — | [web-ui.md](arch/web-ui.md) |
+| `tests/ui-fixture.ts` | An invented session with merged blocks and a subagent | `mergedSession` | [web-ui.md](arch/web-ui.md) |
 | `tests/browser.ts` | Drives the installed Chrome or Edge | `withBrowser` | [web-ui.md](arch/web-ui.md) |
 | `tests/proxy.test.ts` | Forwarding against local servers: bytes, headers, streaming, cancel, errors, upstream proxy | — | [forwarding.md](arch/forwarding.md) |
 | `tests/compress.test.ts` | Folding and joined replies against a scripted fake model | — | [compression.md](arch/compression.md) |

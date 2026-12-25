@@ -1,0 +1,31 @@
+.chart {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  font-variant-numeric: tabular-nums;
+}
+.chart h2 { font-size: 15px; margin: 0 0 10px; }
+.chart > button { float: right; padding: 2px 8px; margin-left: 8px; }
+.chart svg {
+  display: block;
+  width: 100%;
+  height: 200px;
+  touch-action: pan-y;
+  user-select: none;
+  cursor: crosshair;
+}
+.chart svg[hidden] { display: none; }
+.chart text { fill: var(--soft); font-size: 12px; }
+.chart line { stroke: var(--line); }
+.chart line[stroke-dasharray] { stroke: var(--soft); }
+.chart polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.chart circle { fill: var(--accent); stroke: var(--card); stroke-width: 2; pointer-events: none; }
+.chart .zoom { fill: var(--accent); opacity: .15; pointer-events: none; }
+.chart .folds line { stroke: var(--danger); stroke-width: 1.5; pointer-events: none; }
+.chart [role=button] { cursor: pointer; }
+.chart [role=button]:is(:hover, :focus-visible) line { stroke-width: 3; }
+.chart div + div { color: var(--soft); font-size: 13px; margin-top: 4px; }
+.chart div:empty { display: none; }
+.chart div button { margin-left: 4px; }

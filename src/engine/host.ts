@@ -197,7 +197,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const body = finish({ ...common, system: marks.system, messages: outbound }, original.messages, added);
     let send = budget.sent(body);
     const member = budget.member([...new Set(msgs.flatMap(m => m.toolCallId ? [m.toolCallId] : []))]);
-    current.analysis.observe(turn, outbound !== messages);
+    const sampleId = current.analysis.observe(turn, outbound !== messages);
     save();
 
     // billion-context store.ts executeRetrieve: delivery is the tool result itself, never a system message.
@@ -274,21 +274,22 @@ export function createEngine(write: Write = () => { throw new Error('No export w
 
       // billion-context stream.ts: a rewrite replaces the previous summary, not the original history.
       const prior = new Map(before.blocks.map(b => [b.blockId, b.summary]));
-      let touched = 0, replaced = 0, cost = 0;
+      const touched: string[] = [];
+      let replaced = 0, cost = 0;
       for (const block of state.blocks) {
         const old = prior.get(block.blockId);
         if (old === block.summary) continue;
-        touched++;
+        touched.push(block.blockId);
         cost += defaultCountTokens(block.summary);
         replaced += old === undefined ? block.compressedTokens : defaultCountTokens(old);
       }
-      if (touched && replaced <= cost) return { ok: false, text: receipts.noShrink(ranges, replaced - cost, reversed.join(', ')) };
+      if (touched.length && replaced <= cost) return { ok: false, text: receipts.noShrink(ranges, replaced - cost, reversed.join(', ')) };
       capture(current.archive, before, state, visible);
       if (largeResults) {
         const created = state.blocks.filter(b => !prior.has(b.blockId)).map(b => b.blockId);
         keepContent(current, storeCoveredOriginals(current.contentStore!, msgs, state, created, defaultCountTokens));
       }
-      current.analysis.commit(result.tokensCompressed);
+      current.analysis.commit(result.tokensCompressed, touched, sampleId);
       current.state = state;
       receipts.success(result.tokensCompressed - cost);
       budget.credit(result.tokensCompressed);

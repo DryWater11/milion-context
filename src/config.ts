@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { lstat, readFile, stat } from 'node:fs/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { defaults, type Settings } from './settings.ts';
@@ -14,7 +15,7 @@ type Fields = Record<string, unknown>;
 type FileConfig = Partial<Settings> & { models?: Record<string, Partial<Settings>> };
 
 // The CLI and config resolver walk synchronously. The page makes the same probes asynchronously.
-type Search<T> = Generator<{ path: string; read?: boolean }, T, string | boolean | undefined>;
+type Search<T> = Generator<{ path: string; read?: boolean; link?: boolean }, T, string | boolean | undefined>;
 
 function* mainCheckout(gitFile: string): Search<string | undefined> {
   const file = yield { path: gitFile, read: true };
@@ -41,20 +42,32 @@ function search(cwd: string, config: boolean) {
   const walk = projectSearch(cwd, config);
   let step = walk.next();
   while (!step.done) {
-    const { path, read } = step.value;
-    step = walk.next(read ? readFileSync(path, 'utf8') : statSync(path, { throwIfNoEntry: false })?.isFile());
+    const { path, read, link } = step.value;
+    step = walk.next(read ? readFileSync(path, 'utf8') : (link ? lstatSync : statSync)(path, { throwIfNoEntry: false })?.isFile());
   }
   return step.value;
 }
 
-export async function asyncProjectRoot(cwd: string) {
-  const walk = projectSearch(cwd, false);
+// A disconnected share can occupy a filesystem thread long after the page has given up.
+export let projectLookups = 0;
+async function lookup<T>(read: () => Promise<T>) {
+  if (projectLookups >= 2) throw new Error('Project lookups busy');
+  projectLookups++;
+  try { return await read(); } finally { projectLookups--; }
+}
+
+export function asyncProjectRoot(cwd: string) {
+  return lookup(() => asyncSearch(cwd, false));
+}
+
+async function asyncSearch(cwd: string, config: boolean) {
+  const walk = projectSearch(cwd, config);
   let step = walk.next();
   while (!step.done) {
     const { path, read } = step.value;
     if (read) step = walk.next(await readFile(path, 'utf8'));
     else {
-      const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
+      const info = await (step.value.link ? lstat : stat)(path).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
       });
       step = walk.next(info?.isFile());
@@ -68,7 +81,7 @@ function* projectSearch(cwd: string, config: boolean): Search<string> {
   let dir = resolve(cwd);
   for (;;) {
     const path = join(dir, projectName);
-    if (config && lstatSync(path, { throwIfNoEntry: false })) return path;
+    if (config && (yield { path, link: true }) !== undefined) return path;
     if (!root) {
       const git = join(dir, '.git');
       const file = yield { path: git };
@@ -173,12 +186,12 @@ function display(value: Settings[keyof Settings]) {
 
 export function createConfig(home = homedir()) {
   const globalPath = join(home, '.config', 'milion-context', 'config.json');
-  function effective(cwd?: string, model = '') {
+  function effective(project?: string, model = '', files?: Map<string, Fields>) {
     const settings = { ...defaults };
     const sources = new Map<string, string>();
     const rules = new Map<string, FileConfig['models']>();
     function apply(path: string, global: boolean) {
-      const { models, ...base } = validate(path, read(path), global);
+      const { models, ...base } = validate(path, files?.get(path) ?? read(path), global);
       Object.assign(settings, base);
       for (const key of Object.keys(base)) sources.set(key, path);
       if (!models) return;
@@ -192,7 +205,7 @@ export function createConfig(home = homedir()) {
       }
     }
     apply(globalPath, true);
-    if (cwd) apply(projectFile(cwd), false);
+    if (project) apply(project, false);
     return { settings, sources, rules };
   }
   function edit(cwd: string, key: string, value: string | undefined, global: boolean, model?: string) {
@@ -252,9 +265,21 @@ export function createConfig(home = homedir()) {
       inspectFile(false);
       return { files, port: global && (global.port ?? defaults.port) };
     },
-    resolve: (cwd: string, model: string) => effective(cwd, model).settings,
+    resolve: Object.assign((cwd: string, model: string) => effective(cwd && projectFile(cwd), model).settings, {
+      forPage: (cwd: string, model: string) => Promise.race([lookup(async () => {
+        const project = cwd && await asyncSearch(cwd, true);
+        const files = new Map<string, Fields>();
+        for (const path of project ? [globalPath, project] : [globalPath]) {
+          const exists = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error;
+          });
+          files.set(path, exists ? parseObject(path, await readFile(path)).data : {});
+        }
+        return effective(project, model, files).settings;
+      }), wait(500, undefined, { ref: false }).then(() => { throw new Error('Project lookup timed out'); })]),
+    }),
     show(cwd: string, model?: string) {
-      const { settings, sources, rules } = effective(cwd, model);
+      const { settings, sources, rules } = effective(cwd && projectFile(cwd), model);
       const lines = Object.entries(settings).map(([key, value]) => `${key}: ${display(value)}  [${sources.get(key) ?? 'default'}]`);
       if (!rules.size) lines.push('models: none  [default]');
       for (const [path, models] of rules) lines.push(`models: ${JSON.stringify(models)}  [${path}]`);

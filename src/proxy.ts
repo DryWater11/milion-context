@@ -60,7 +60,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
   server.on('checkExpectation', (req, res) => server.emit('request', req, res));
   server.on('request', (req, res) => {
     if (stopping) return req.socket.destroy();
-    if (reserved(requestTarget(req))) return control(req, res, inFlight, shutdown, page, { root, busy, warn });
+    if (reserved(requestTarget(req))) return control(req, res, inFlight, shutdown, page, { root, busy, warn, config });
     inFlight++;
     const time = new Date().toISOString();
     const start = performance.now();

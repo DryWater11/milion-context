@@ -1,7 +1,12 @@
+import { detail } from './detail.js';
+
 const tabs = [...document.querySelectorAll('nav a')];
 
 /** @type {ReturnType<typeof sessions> | undefined} */
 let view;
+let back = '#sessions';
+/** @type {(() => void) | undefined} */
+let closeDetail;
 
 function route() {
   const [page, query] = location.hash.split('?');
@@ -15,12 +20,24 @@ function route() {
   const section = document.querySelector('section');
   const placeholder = document.querySelector('main > p');
   if (!section || !(placeholder instanceof HTMLElement)) return;
-  section.hidden = active !== tabs[0];
-  placeholder.hidden = !section.hidden;
+  closeDetail?.();
+  closeDetail = undefined;
+  const match = /^#sessions\/([\w-]{1,128})(?:\/([\w-]{1,128}))?$/.exec(page ?? '');
+  section.hidden = active !== tabs[0] || !!match;
+  placeholder.hidden = active === tabs[0];
+  if (heading) heading.hidden = !!match;
+  if (match) {
+    /** @type {unknown} */
+    const saved = history.state;
+    if (typeof saved === 'string' && saved.startsWith('#sessions?')) back = saved;
+    history.replaceState(back, '');
+    closeDetail = detail(section, match[1] ?? '', match[2], back);
+  }
   if (section.hidden) {
     view?.stop();
     view = undefined;
   } else {
+    back = page === '#sessions' ? location.hash : '#sessions';
     view ??= sessions(section);
     view.filter(new URLSearchParams(query).get('project') ?? '');
   }
@@ -65,10 +82,73 @@ export function poll(refresh) {
  */
 
 /** @template {keyof HTMLElementTagNameMap} T @param {T} tag @param {string} [text] */
-function element(tag, text = '') {
+export function element(tag, text = '') {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
+}
+
+/** @param {number} bytes */
+export function size(bytes) {
+  return bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB`
+    : `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
+/** @param {HTMLElement} section @param {Agent} session @param {() => void} deleted @param {() => void} [closed] */
+export function ask(section, session, deleted, closed) {
+  const dialog = element('dialog');
+  const title = element('h2', 'Delete session?');
+  title.id = 'delete-title';
+  dialog.setAttribute('aria-labelledby', title.id);
+  const warning = element('p', 'This also deletes its agents. This cannot be undone.');
+  const error = element('p');
+  error.role = 'alert';
+  const cancel = element('button', 'Cancel');
+  const remove = element('button', 'Delete');
+  remove.className = 'delete';
+  let recent = Date.now() - session.lastUse < 3600000;
+  if (recent) warning.prepend('Used in the last hour. ');
+  cancel.onclick = () => dialog.close();
+  dialog.onclose = () => {
+    dialog.remove();
+    closed?.();
+  };
+  remove.onclick = () => { void submit(); };
+  async function submit() {
+    dialog.closedBy = 'none';
+    cancel.disabled = remove.disabled = true;
+    error.textContent = '';
+    try {
+      const url = `/_mc/api/sessions/${encodeURIComponent(session.id)}${recent ? '?confirm=1' : ''}`;
+      const response = await fetch(url, {
+        method: 'DELETE', headers: { 'X-MC-Control': '1' }, signal: AbortSignal.timeout(10000),
+      });
+      /** @type {unknown} */
+      const result = await response.json();
+      if (!result || typeof result !== 'object') throw new Error();
+      if (!dialog.open) return;
+      if (response.ok) {
+        deleted();
+        dialog.close();
+      } else if (!('reason' in result)) throw new Error();
+      else if (result.reason === 'recent') {
+        recent = true;
+        error.textContent = 'Used in the last hour. Delete anyway?';
+      } else if (result.reason === 'active') {
+        error.textContent = 'A request is running. Wait for it to finish before deleting.';
+      } else if (result.reason === 'missing') {
+        error.textContent = 'This session no longer exists.';
+      } else throw new Error();
+    } catch {
+      error.textContent = 'Could not delete this session. Try again.';
+    } finally {
+      dialog.closedBy = 'closerequest';
+      cancel.disabled = remove.disabled = false;
+    }
+  }
+  dialog.append(title, element('strong', session.label || session.id), warning, error, cancel, remove);
+  section.append(dialog);
+  dialog.showModal();
 }
 
 /** @param {HTMLElement} section */
@@ -93,78 +173,30 @@ function sessions(section) {
     location.hash = select.value ? `sessions?${new URLSearchParams({ project: select.value })}` : 'sessions';
   };
 
-  /** @param {Session} session @param {HTMLButtonElement} opener */
-  function ask(session, opener) {
-    const dialog = element('dialog');
-    const title = element('h2', 'Delete session?');
-    title.id = 'delete-title';
-    dialog.setAttribute('aria-labelledby', title.id);
-    const warning = element('p', 'This also deletes its agents. This cannot be undone.');
-    const error = element('p');
-    error.role = 'alert';
-    const cancel = element('button', 'Cancel');
-    const remove = element('button', 'Delete');
-    remove.className = 'delete';
-    let recent = Date.now() - session.lastUse < 3600000;
-    if (recent) warning.prepend('Used in the last hour. ');
-    cancel.onclick = () => dialog.close();
-    dialog.onclose = () => {
-      dialog.remove();
-      if (!opener.isConnected && !section.hidden) select?.focus({ preventScroll: true });
-    };
-    remove.onclick = () => { void submit(); };
-    async function submit() {
-      dialog.closedBy = 'none';
-      cancel.disabled = remove.disabled = true;
-      error.textContent = '';
-      try {
-        const url = `/_mc/api/sessions/${encodeURIComponent(session.id)}${recent ? '?confirm=1' : ''}`;
-        const response = await fetch(url, {
-          method: 'DELETE', headers: { 'X-MC-Control': '1' }, signal: AbortSignal.timeout(10000),
-        });
-        /** @type {unknown} */
-        const result = await response.json();
-        if (!result || typeof result !== 'object') throw new Error();
-        if (!dialog.open) return;
-        if (response.ok) {
-          revision++;
-          data = data.filter(item => item.id !== session.id);
-          render();
-          dialog.close();
-        } else if (!('reason' in result)) throw new Error();
-        else if (result.reason === 'recent') {
-          recent = true;
-          error.textContent = 'Used in the last hour. Delete anyway?';
-        } else if (result.reason === 'active') {
-          error.textContent = 'A request is running. Wait for it to finish before deleting.';
-        } else if (result.reason === 'missing') {
-          error.textContent = 'This session no longer exists.';
-        } else throw new Error();
-      } catch {
-        error.textContent = 'Could not delete this session. Try again.';
-      } finally {
-        dialog.closedBy = 'closerequest';
-        cancel.disabled = remove.disabled = false;
-      }
-    }
-    dialog.append(title, element('strong', session.label || session.id), warning, error, cancel, remove);
-    section.append(dialog);
-    dialog.showModal();
-  }
-
-  /** @param {Agent | Session} item */
-  function describe(item) {
-    const name = element('strong', item.label || item.id);
+  /** @param {Agent | Session} item @param {string} href */
+  function describe(item, href) {
+    const link = element('a', item.label || item.id);
+    link.href = href;
+    const name = element('strong');
+    name.append(link);
     if (item.damaged) name.append(element('span', 'damaged'));
     const used = new Date(item.lastUse).toLocaleString('en-US');
     const meta = element('div', `${item.model || 'Unknown model'} · Last used ${used}`);
     if (!('project' in item)) return [name, meta];
     if (item.active) name.append(element('em', 'active now'));
-    const bytes = item.size;
-    const size = bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB`
-      : `${(bytes / 1048576).toFixed(1)} MB`;
-    meta.append(` · ${size}`);
+    meta.append(` · ${size(item.size)}`);
     return [name, element('div', item.project), meta];
+  }
+
+  /** @param {Session} session @param {HTMLButtonElement} opener */
+  function confirmDelete(session, opener) {
+    ask(section, session, () => {
+      revision++;
+      data = data.filter(item => item.id !== session.id);
+      render();
+    }, () => {
+      if (!opener.isConnected && !section.hidden) select?.focus({ preventScroll: true });
+    });
   }
 
   /** @type {Map<string, {node: HTMLLIElement, remove: HTMLButtonElement, info: HTMLElement, details: HTMLDetailsElement, version: string}>} */
@@ -208,15 +240,15 @@ function sessions(section) {
       const { node, remove, info, details } = entry;
       const version = JSON.stringify(item);
       if (entry.version !== version) {
-        info.replaceChildren(...describe(item));
-        remove.onclick = () => ask(item, remove);
+        info.replaceChildren(...describe(item, `#sessions/${item.id}`));
+        remove.onclick = () => confirmDelete(item, remove);
         if (!item.agents.length && details.contains(document.activeElement)) remove.focus({ preventScroll: true });
         details.hidden = !item.agents.length;
         const summary = details.querySelector('summary');
         if (summary) summary.textContent = `Agents (${item.agents.length})`;
         details.querySelector('ul')?.replaceChildren(...item.agents.map(agent => {
           const child = element('li');
-          child.append(...describe(agent));
+          child.append(...describe(agent, `#sessions/${item.id}/${agent.id}`));
           return child;
         }));
         entry.version = version;

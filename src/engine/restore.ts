@@ -62,7 +62,7 @@ function exportBody(id: string, header: string, body: string, target: string, wr
 }
 
 // Locate unique whole records in the untouched archive, then splice from right to left.
-function expandStored(view: View, block: CompressionBlock, msgs: CoreMessage[], store: MessageContentStore) {
+export function expandStored(view: View, block: CompressionBlock, msgs: CoreMessage[], store: MessageContentStore) {
   if (!view.text.includes('[acp-stored #')) return view.text;
   const padded = `\n\n${view.text}\n\n`;
   const edits: { at: number; length: number; original: string }[] = [];

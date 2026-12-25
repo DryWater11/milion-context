@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { createEngine } from '../src/engine/host.ts';
+import { snapshot } from '../src/engine/session.ts';
 import { createProxy } from '../src/proxy.ts';
-import { projectName } from '../src/store.ts';
+import { openStore, projectName } from '../src/store.ts';
 import { createUpstream } from '../src/upstream.ts';
 import { withBrowser } from './browser.ts';
 import { listen } from './replay-driver.ts';
 import { tempRoot } from './temp.ts';
+import { mergedSession } from './ui-fixture.ts';
 
 test('the proxy page shows live status and keeps the selected tab in browser history', t => withBrowser(t, async tab => {
   const server = createProxy({
@@ -231,4 +234,167 @@ test('Sessions filters projects, shows labels as text and refuses deletion durin
   await tab.wait(`!${dialog} && !${list}.includes('${label}')`);
   assert.equal(existsSync(folder), false);
   assert.ok(existsSync(join(root, 'sessions', projectName(other), 'other-session', 'state.json')));
+}));
+
+test('a fold stays with its request across a side reply and disappears with its sample', t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  const messages = Array.from({ length: 21 }, (_, i) => ({
+    role: i % 2 ? 'assistant' as const : 'user' as const, content: 'x'.repeat(6000) + i,
+  }));
+  const body = { model: 'test', system: `cwd: ${root}`, messages };
+  const store = openStore('overlap', undefined, body, () => {}, root);
+  const engine = createEngine();
+  const turn = engine.begin('overlap', body, store);
+  engine.begin('overlap', body, store, 'side_reply');
+  const content = 'm00002–m00002\nCompleted the work and recorded the details in the report.';
+  const results = turn.run([{ name: 'compress', id: 'c', json: JSON.stringify({ content }) }]);
+  assert.ok(results[0]!.ok, results[0]!.text);
+  turn.feedback(results);
+
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  await tab.open(new URL('/_mc/ui#sessions/overlap', await listen(server)).href);
+  const mark = `document.querySelector('[aria-label="Show block b1"]')`;
+  await tab.wait(`${mark} && document.querySelector('[role=slider]').getAttribute('aria-valuemax') === '2'`);
+  assert.equal(await tab.evaluate(`${mark}.dispatchEvent(new MouseEvent('click'));
+    document.querySelector('[role=slider]').getAttribute('aria-valuenow')`), '1');
+
+  const session = store.current!;
+  for (let i = 0; i < 1199; i++) session.analysis.observe({ messages: [], tokenCount: 42 }, false);
+  store.save(snapshot(session));
+  await tab.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await tab.wait(`document.querySelector('main').innerText.includes('Last 1200 requests') && !${mark}`);
+}));
+
+test('session detail keeps the selected fold, originals and zoom across saves', t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  const { store, data } = mergedSession(root);
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  const url = await listen(server);
+  await tab.send('Emulation.setDeviceMetricsOverride', { width: 400, height: 640, deviceScaleFactor: 1, mobile: false });
+  const filter = `#sessions?project=${encodeURIComponent(root)}`;
+  await tab.open(new URL(`/_mc/ui${filter}`, url).href);
+  const text = `document.querySelector('main').innerText`;
+  const click = (label: string) => tab.evaluate(`[...document.querySelectorAll('main a,main button')].find(b => b.innerText === '${label}').click()`);
+  await tab.wait(`${text}.includes('Review changes')`);
+  await tab.evaluate(`{
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (url !== '/_mc/api/sessions/review') return fetch(url, options);
+      window.fetch = fetch;
+      return new Promise((_, reject) => window.failDetail = () => reject(new TypeError()));
+    };
+  }`);
+  await click('Review changes');
+  const empty = `!document.querySelector('article svg')?.getClientRects().length && !document.querySelector('article .columns')?.getClientRects().length`;
+  await tab.wait(`${text}.includes('Loading session') && !document.querySelector('article [role=alert]')?.innerText && ${empty}`);
+  await tab.evaluate('window.failDetail()');
+  await tab.wait(`${text}.includes('Could not refresh') && ${empty}`);
+  const refresh = () => tab.evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await refresh();
+  await tab.wait(`location.hash === '#sessions/review' && ${text}.includes('<em>Combined</em>')`);
+  assert.equal(await tab.evaluate(`!document.querySelector('main em') && document.documentElement.scrollWidth <= innerWidth`), true);
+  assert.equal(await tab.evaluate(`performance.getEntriesByType('resource').some(e => e.name.endsWith('/originals'))`), false);
+  await click('Show original messages');
+  await tab.wait(`${text}.includes('Original second')`);
+  await tab.evaluate(`document.querySelector('[data-block="b3"]').focus()`);
+  data.state.blocks[2]!.active = false;
+  store.save(data);
+  await refresh();
+  await tab.wait(`${text}.includes('No active blocks.') && document.activeElement.matches('article details:not([open]) summary')`);
+  data.state.blocks[2]!.active = true;
+  store.save(data);
+  await refresh();
+  await tab.wait(`!${text}.includes('No active blocks.')`);
+  await tab.evaluate(`document.querySelector('[aria-label="Show block b1"]').focus()`);
+  await tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter' });
+  await tab.wait(`${text}.includes('Summary b1')`);
+  await click('b2');
+  await tab.wait(`${text}.includes('Summary b2')`);
+  await tab.evaluate(`document.querySelector('article details summary').click(); window.scrollTo(0,0)`);
+  const { x, y, width } = await tab.evaluate(`document.querySelector('svg').getBoundingClientRect().toJSON()`) as { x: number; y: number; width: number };
+  for (const [type, dx] of [['mousePressed', 80], ['mouseMoved', width * .6], ['mouseReleased', width * .6]] as const) {
+    await tab.send('Input.dispatchMouseEvent', { type, x: x + dx, y: y + 100, button: 'left', clickCount: 1 });
+  }
+  await tab.wait(`${text}.includes('Reset zoom')`);
+  await click('Show original messages');
+  await tab.wait(`${text}.includes('Original second') && !${text}.includes('Original first')`);
+  await tab.evaluate(`[...document.querySelectorAll('button')].find(b => b.innerText === 'Hide original messages').focus(); scrollTo(0,80)`);
+  data.state.blocks[1]!.summary = 'Updated b2';
+  store.save(data);
+  await refresh();
+  await tab.wait(`${text}.includes('Updated b2')`);
+  assert.equal(await tab.evaluate(`${text}.includes('Reset zoom') && ${text}.includes('Original second') && scrollY === 80 &&
+    document.querySelector('article details').open && document.activeElement.innerText === 'Hide original messages'`), true);
+  await click('Reset zoom');
+  const start = data.analysis.usage[0]!.at;
+  data.analysis.usage = [{ at: start, value: 4567 }];
+  store.save(data);
+  await refresh();
+  const slider = `document.querySelector('[role=slider]')`;
+  await tab.wait(`${slider}.getAttribute('aria-valuemax') === '1' && ${text}.includes('Request #1')`);
+  const marks = `document.querySelectorAll('svg [role=button]')`;
+  assert.equal(await tab.evaluate(`${marks}.length`), 1);
+  await tab.evaluate(`${marks}[0].dispatchEvent(new MouseEvent('click'))`);
+  assert.equal(await tab.evaluate(`${text}.includes('Also folded at this request:')`), true);
+  await click('b3');
+  await tab.wait(`${text}.includes('Combined')`);
+  await tab.evaluate(`document.querySelector('.chart div button').focus()`);
+  data.analysis.folds[1]!.blockIds = [];
+  store.save(data);
+  await refresh();
+  await tab.wait(`document.querySelectorAll('.chart div button').length === 1 && document.activeElement.innerText === 'b2'`);
+  data.analysis.folds[1]!.blockIds = ['b3'];
+  data.analysis.usage = Array.from({ length: 1200 }, (_, i) => ({ at: start + i * 1000, value: 123 + i }));
+  store.save(data);
+  await refresh();
+  await tab.wait(`${text}.includes('Last 1200 requests')`);
+  await tab.evaluate(`${slider}.focus()`);
+  await tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Home', code: 'Home' });
+  await tab.wait(`${slider}.getAttribute('aria-valuetext').includes('123 tokens')`);
+  await tab.evaluate('scrollTo(0,0)');
+  // Two markers closer than the old hit width must each own their side of the midpoint.
+  const [a, b] = await tab.evaluate(`[...${marks}].map(m => m.querySelector('line').getBoundingClientRect().x)`) as [number, number];
+  assert.ok(b > a && b - a < 8);
+  for (const [dx, summary] of [[a * .75 + b * .25, 'Summary b1'], [a * .25 + b * .75, 'Combined']] as const) {
+    await tab.evaluate(`document.elementFromPoint(${dx}, ${y + 100}).dispatchEvent(new MouseEvent('click', {bubbles:true}))`);
+    await tab.wait(`${text}.includes('${summary}')`);
+  }
+  await click('Inspect files');
+  await tab.wait(`location.hash.endsWith('/worker') && ${text}.includes('No samples yet.')`);
+  await tab.evaluate('history.back()');
+  await tab.wait(`${text}.includes('Combined')`);
+  await click('Show original messages');
+  await tab.wait(`${text}.includes('Original first')`);
+  data.state.blocks[2]!.createdAt++;
+  data.state.blocks[2]!.summary = 'Replacement block';
+  store.save(data);
+  await refresh();
+  await tab.wait(`${text}.includes('Replacement block') && !${text}.includes('Original first')`);
+  await tab.evaluate(`{
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (!url.endsWith('/originals')) return fetch(url, options);
+      window.fetch = fetch;
+      window.pendingOriginal = options.signal;
+      return new Promise(() => {});
+    };
+  }`);
+  await click('Show original messages');
+  await tab.wait(`window.pendingOriginal && !window.pendingOriginal.aborted`);
+  rmSync(join(root, 'sessions', projectName(root), 'review'), { recursive: true });
+  const replacement = mergedSession(root);
+  replacement.data.state.blocks[2]!.createdAt = data.state.blocks[2]!.createdAt;
+  replacement.store.save(replacement.data);
+  await refresh();
+  await tab.wait(`window.pendingOriginal.aborted && ${text}.includes('Combined') && ${text}.includes('Show original messages')`);
+  await tab.evaluate('history.back()');
+  await tab.wait(`location.hash === ${JSON.stringify(filter)} && document.querySelector('section a') && document.querySelector('select').value === ${JSON.stringify(root)}`);
+  writeFileSync(join(root, 'sessions', projectName(root), 'review', 'state.json'), 'broken');
+  await click('Review changes');
+  await tab.wait(`${text}.includes('Could not read the saved session.')`);
+  await click('Delete');
+  await tab.evaluate(`document.querySelector('dialog .delete').click()`);
+  await tab.wait(`${text}.includes('No sessions.')`);
 }));

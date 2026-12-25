@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   ACP_CACHE_TOOL, BLOCKED_REF, VIABLE_RANGE_MIN_TOKENS, buildStatusReport, countMessageTokens, coveredMessageIds,
   contentStoreStats, defaultCountTokens, formatRanges, refForRaw,
@@ -13,7 +14,8 @@ import { coverage, type RestoreStats } from './restore.ts';
 const tokens = (m: CoreMessage) => countMessageTokens(m, defaultCountTokens);
 const fmt = (n: number) => n >= 10_000 ? `${(n / 1000).toFixed(0)}K` : `${n}`;
 const clock = (ts: number) => new Date(ts).toTimeString().slice(0, 5);
-type Sample = { at: number; value: number };
+type Sample = { at: number; value: number; sampleId?: string };
+type Fold = Sample & { blockIds?: string[] };
 
 function slope(samples: Sample[], now: number) {
   const first = samples.find(s => s.at >= now - 3_600_000), last = samples.at(-1);
@@ -40,7 +42,7 @@ export function createAnalysis() {
   let init: ReturnType<typeof initial> | undefined;
   let start = 0, end = 0, injects = 0, commits = 0, compressed = 0, t2 = 0, interval = 0;
   let mass = 0, growth = 0, cadence = 0, other = 0;
-  let usage: Sample[] = [], folds: Sample[] = [], offers: Sample[] = [], harvest: Sample[] = [];
+  let usage: Sample[] = [], folds: Fold[] = [], offers: Sample[] = [], harvest: Sample[] = [];
   function save() {
     return { init, start, end, injects, commits, compressed, t2, interval, mass, growth, cadence, other, usage, folds, offers, harvest };
   }
@@ -53,10 +55,11 @@ export function createAnalysis() {
       end = Date.now();
       if (!usage.length) start = end;
       if (!init && turn.messages.length) init = initial(turn.messages, end);
-      usage.push({ at: end, value: turn.tokenCount });
+      const sampleId = randomUUID();
+      usage.push({ at: end, value: turn.tokenCount, sampleId });
       if (usage.length > 1200) usage.shift();
       const n = turn.nudge;
-      if (!n) return;
+      if (!n) return sampleId;
       const b = n.breakdown;
       t2 = b.pendingT2;
       interval = b.nudgeGrowthTokens;
@@ -69,12 +72,13 @@ export function createAnalysis() {
       else if (/< threshold/i.test(n.reason)) mass++;
       else if (/< floor/i.test(n.reason)) growth++;
       else other++;
+      return sampleId;
     },
-    commit(amount: number) {
+    commit(amount: number, blockIds: string[], sampleId: string) {
       end = Date.now();
       commits++;
       compressed += amount;
-      folds.push({ at: end, value: compressed });
+      folds.push({ at: end, value: compressed, blockIds, sampleId });
       if (folds.length > 500) folds.shift();
       const offer = offers.at(-1);
       if (!offer || amount <= 0 || end - offer.at > 120_000) return;

@@ -20,6 +20,8 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 - `poll` in `src/ui/app.js` refreshes a view every 3 s: never while the tab is hidden, at once when it is shown again, never two requests at a time. A view stops it when the user leaves.
 - **Sessions.** `GET /_mc/api/sessions` lists them through the reader that `mc sessions` uses (`src/sessions.ts`). It yields between sessions, agents and every 32 files. Unlike the command, the page skips what it cannot read.
 - **Delete.** `DELETE /_mc/api/sessions/<id>` takes the full ID only. 409 `active` while a request of it runs, always; 409 `recent` if used in the last hour, unless `?confirm=1`; 404 if gone.
+- **Session detail.** `GET /_mc/api/sessions/<id>[/<agent>]` gives the saved samples, folds and blocks; `?version=` with the last version gets 204 when nothing changed. `…/blocks/<block>/originals` gives a block's original messages as text, only on request.
+- **Folds and blocks.** A saved fold names the blocks it touched (`blockIds`), because a rewrite keeps the block's creation time, and the request that made it (`sampleId`), because requests of one session can overlap. Folds from before that are matched by time.
 - `mc ui` starts the proxy if needed, prints the address and opens the browser (`BROWSER`, or the system's own). A proxy too old to have the page (no `ui` in `/_mc/status`) gets a message instead.
 
 ## Invariants
@@ -32,11 +34,12 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 
 - **A tab hidden and shown during a request** lost its refresh, because the pending request counted as one.
 - **A detached browser must not keep the caller's directory** as its working directory: Windows would lock it.
-
 - **Project roots are looked up without blocking.** A path on a disconnected share would stall every streamed reply. At most two lookups run at once, shared by all readers; a list waits 500 ms, then shows the folder's name.
 - **Code that runs in the proxy must not write to the console**: `mc start` has closed its stderr. Use `warn`.
+- **State files are read in a worker thread, one at a time.** Parsing a 50 MB session in the proxy's thread would stall replies, and several at once could exhaust its memory. Even one block's originals load the whole state.
+- **A merged block has no originals of its own**: `capture` sees only what was still visible at the fold. `savedDetail` collects them from the child blocks. A fixture with an invented archive hid this, so test merges through the engine.
 
 ## Tests
 
-`tests/ui-access.test.ts`: the access rules, against a proxy whose upstream must never be called. `tests/ui.test.ts`: the page in the installed Chrome or Edge, headless, through `tests/browser.ts`; skipped without one. Any console
+`tests/ui-access.test.ts`: the access rules, against a proxy whose upstream must never be called. `tests/ui-detail.test.ts`: the detail data, the worker queue, and a reply that streams while a 50 MB session opens. `tests/ui.test.ts`: the page in the installed Chrome or Edge, headless, through `tests/browser.ts`; skipped without one. Any console
 error, failed request or policy violation fails the test. Browser time is virtual where a test needs a poll interval to pass. The browser that `mc ui` opens is only tested through `BROWSER`.
