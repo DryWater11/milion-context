@@ -10,6 +10,8 @@ renamed.
 | `src/cli.ts` | The `mc` command: `--version`, `on`, `off`, `status`, `ui`, `sessions`, `config`, `start`, `stop`, and `serve` with its options, request log and stop | `serve`, `configure` | [forwarding.md](arch/forwarding.md) |
 | `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
 | `src/claude-code.ts` | Reads Claude Code's requests: which are compressed, the session key, the session's label | `route`, `uncompressible`, `sessionLabel` | [claude-code.md](arch/claude-code.md) |
+| `src/pi.ts` | Reads pi's Codex requests in the proxy: labels, body, summary or conversation | `labels`, `codexBody` | [pi.md](arch/pi.md) |
+| `src/pi-extension.ts` | The helper extension inside pi: starts the proxy, sets the address, labels requests | default export | [pi.md](arch/pi.md) |
 | `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine` | [compression.md](arch/compression.md) |
 | `src/engine/inject.ts` | The prompt, the tool list and the nudges added to a request | `inject`, `createNudge`, `isOwnTool` | [compression.md](arch/compression.md) |
 | `src/engine/budget.ts` | The context size given to the kernel: reported usage or an estimate | `createBudget` | [compression.md](arch/compression.md) |

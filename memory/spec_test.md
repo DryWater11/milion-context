@@ -8,10 +8,11 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 |---|---|---|---|
 | CLI version and usage, `tests/cli.test.ts` | 2 | `npm test` | Node's built-in runner; no framework dependency |
 | Kernel smoke test, `tests/kernel.test.ts` | 1 | `npm test` | Needs the built `dist/` |
-| Forwarding, `tests/proxy.test.ts` | 16 | `npm test` | Local servers only |
+| Forwarding, `tests/proxy.test.ts` | 18 | `npm test` | Local servers only |
+| pi through the proxy, `tests/pi.test.ts` | 4 | `npm test` | The installed pi, temporary home, fake Codex server; skipped without pi |
 | `mc serve`, `tests/serve.test.ts` | 10 | `npm test` | Real CLI process, local servers |
 | Config, `tests/config.test.ts` | 13 | `npm test` | Temporary home; one test needs the right to create file links and is skipped without it |
-| Proxy lifetime and logs, `tests/lifetime.test.ts` | 17 | `npm test` | Real background proxies, temporary home, free ports |
+| Proxy lifetime and logs, `tests/lifetime.test.ts` | 23 | `npm test` | Real background proxies, temporary home, free ports |
 | `mc on` and `mc off`, `tests/connect.test.ts` | 41 | `npm test` | Real CLI, temporary home; one test needs the right to create file links |
 | `mc status`, `tests/status.test.ts` | 38 | `npm test` | Real CLI, temporary home, real and fake proxies |
 | Compression, `tests/compress.test.ts` | 22 | `npm test` | Scripted fake model |

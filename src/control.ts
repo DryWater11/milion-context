@@ -41,7 +41,7 @@ export function loadPage() {
 }
 
 export function control(req: IncomingMessage, res: ServerResponse, inFlight: number, stop: (res: ServerResponse) => void,
-  files?: ReturnType<typeof loadPage>, sessions?: { root: string; config: Config; sent: ReturnType<typeof sentContexts>; busy: (id: string) => boolean; warn: (message: string) => void }) {
+  files?: ReturnType<typeof loadPage>, sessions?: { root: string; pi?: boolean; config: Config; sent: ReturnType<typeof sentContexts>; busy: (id: string) => boolean; warn: (message: string) => void }) {
   const { headers, method, url = '' } = req;
   const port = req.socket.localPort;
   function reply(status: number, body: object = {}) {
@@ -159,7 +159,7 @@ export function control(req: IncomingMessage, res: ServerResponse, inFlight: num
   }
   if ('origin' in headers || 'sec-fetch-site' in headers) return reply(403);
   if (method === 'GET' && url === '/_mc/status') {
-    return reply(200, { name: 'milion-context', version: manifest.version, ui: true, pid: process.pid, startedAt, uptime: process.uptime(), inFlight });
+    return reply(200, { name: 'milion-context', version: manifest.version, ui: true, pi: sessions?.pi === true, pid: process.pid, startedAt, uptime: process.uptime(), inFlight });
   }
   if (method === 'POST' && url === '/_mc/stop') {
     if (headers['x-mc-pid'] !== String(process.pid) || headers['x-mc-started-at'] !== startedAt) return reply(412);

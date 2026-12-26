@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { control, loadPage, reserved } from './control.ts';
+import { codexBody, labels } from './pi.ts';
 import { route, uncompressible } from './claude-code.ts';
 import { dataRoot, openStore, requestDirectory, safe } from './store.ts';
 import { sentContexts } from './engine/sent.ts';
@@ -26,7 +27,7 @@ export interface Completion {
 }
 
 export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root = dataRoot,
-  config: Partial<Settings> | ((cwd: string, model: string) => Settings) = {}, onStop?: () => void) {
+  config: Partial<Settings> | ((cwd: string, model: string) => Settings) = {}, onStop?: () => void, codex?: Upstream) {
   const page = loadPage();
   const engine = createEngine();
   const preparing = new Map<string, Promise<void>>();
@@ -54,6 +55,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     stopping = true;
     server.close();
     upstream.destroy();
+    codex?.destroy();
     onStop?.();
     const close = () => server.closeAllConnections();
     if (!res) return close();
@@ -67,10 +69,13 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
   server.on('checkExpectation', (req, res) => server.emit('request', req, res));
   server.on('request', (req, res) => {
     if (stopping) return req.socket.destroy();
-    if (reserved(requestTarget(req))) return control(req, res, inFlight, shutdown, page, { root, busy, warn, config, sent });
+    if (reserved(requestTarget(req))) return control(req, res, inFlight, shutdown, page, { root, pi: !!codex, busy, warn, config, sent });
     inFlight++;
     const time = new Date().toISOString();
     const start = performance.now();
+    const path = requestTarget(req).split('?')[0]!;
+    const isCodex = path === '/codex/responses';
+    const destination = isCodex ? codex : upstream;
     const requestClass = req.headers['x-claude-code-request-class'];
     let bytesIn = 0;
     let bytesOut = 0;
@@ -92,7 +97,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       failed = true;
       cancel();
       if (res.headersSent) return res.destroy();
-      answer(502, 'api_error', `Upstream ${upstream.host}: ${error.code ?? 'connection failed'}`);
+      answer(502, 'api_error', `Upstream ${destination!.host}: ${error.code ?? 'connection failed'}`);
     }
 
     function answer(status: number, type: string, message: string, headers: string[] = []) {
@@ -128,7 +133,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       if (req.readableEnded) req.socket.off('close', disconnect);
       if (!res.writableFinished) cancel();
       onComplete({
-        time, method: req.method!, path: requestTarget(req).split('?')[0]!,
+        time, method: req.method!, path,
         requestClass: typeof requestClass === 'string' ? requestClass : null,
         status: res.headersSent ? res.statusCode : null, durationMs: performance.now() - start,
         bytesIn, bytesOut, outcome: failed ? 'upstream-error' : stopped ? 'stopped' : res.writableFinished ? 'complete' : 'client-abort',
@@ -155,8 +160,8 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     });
     req.on('data', (chunk: Buffer) => { bytesIn += chunk.length; });
 
-    function open(body?: Buffer) {
-      outgoing = upstream.request(req, relay, body);
+    function open(body?: Buffer, plainBody = false) {
+      outgoing = destination!.request(req, relay, body, false, plainBody);
       outgoing.on('error', fail);
       return outgoing;
     }
@@ -288,7 +293,22 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       }
     }
 
-    const decision = route(req.method!, requestTarget(req).split('?')[0]!, req.headers);
+    async function forwardCodex() {
+      if (req.headers.upgrade?.toLowerCase() === 'websocket') return answer(426, 'invalid_request_error', 'Use HTTP for Codex');
+      if (!codex) throw new Error('No Codex upstream configured');
+      sessions.set(req, labels(req.headers).session);
+      if (req.headers.expect) res.writeContinue();
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const { bytes, summary } = codexBody(Buffer.concat(chunks), req.headers);
+      if (!completed && !res.destroyed) open(bytes, !summary);
+    }
+
+    if (isCodex) {
+      forwardCodex().catch(stop);
+      return;
+    }
+    const decision = route(req.method!, path, req.headers);
     if ('key' in decision) {
       sessions.set(req, decision.session);
       if (req.headers.expect) res.writeContinue();

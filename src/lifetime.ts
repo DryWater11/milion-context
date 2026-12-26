@@ -72,7 +72,7 @@ export async function status(port: number, deadline = performance.now() + 4000) 
   const { name, version, pid, startedAt, uptime, inFlight } = reply.body;
   if (reply.status !== 200 || name !== 'milion-context' || typeof version !== 'string' || typeof pid !== 'number' ||
       typeof startedAt !== 'string' || typeof uptime !== 'number' || typeof inFlight !== 'number') throw busy(port);
-  return { name, version, pid, startedAt, uptime, inFlight, ui: reply.body.ui === true };
+  return { name, version, pid, startedAt, uptime, inFlight, ui: reply.body.ui === true, pi: reply.body.pi === true };
 }
 
 export async function start(port: number) {

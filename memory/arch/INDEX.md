@@ -9,6 +9,7 @@ stay true, the bugs that must not come back, and the tests.
 | Topic | Read when the work touches | Covers |
 |---|---|---|
 | [claude-code.md](claude-code.md) | how Claude Code reaches the proxy, its settings keys, which requests are compressed, auto mode, subagents | `ANTHROPIC_BASE_URL`, hint headers, request classes, `mc on`, `mc off` and `mc status`, the start hook |
+| [pi.md](pi.md) | how pi reaches the proxy, the helper extension, the request labels, Codex requests | the Codex address, labels, which Codex requests are refused, failures |
 | [forwarding.md](forwarding.md) | the proxy server, the upstream client, headers, streaming, cancelling, the upstream proxy | what is forwarded unchanged and what is not, error replies, socket leaks |
 | [compression.md](compression.md) | the engine host, the kernel, our tools and prompt, the loop that joins rounds, session state | folding per request, rounds, the joined stream, what survives |
 | [config.md](config.md) | settings and their defaults, the config files, `mc config`, how a request finds its project | precedence, the project search, broken files |
@@ -17,7 +18,7 @@ stay true, the bugs that must not come back, and the tests.
 
 ## The layers
 
-**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI. The pi adapter (M4) is **planned**: [ADR 0005](../adr/0005-pi-through-the-proxy.md) and plan P5 in [spec_impl.md](../spec_impl.md).
+**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI. The pi adapter (M4) is **partly built**: it forwards Codex requests ([pi.md](pi.md)); folding and `mc on pi` are planned in P5 in [spec_impl.md](../spec_impl.md).
 
 ```
 cli (mc)  ──► settings editor        web UI ──► /_mc/api/

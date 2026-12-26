@@ -10,7 +10,7 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 - **`mc start`** returns at once when our proxy answers on the configured port. Otherwise it starts `mc serve` hidden and detached, with `MC_BACKGROUND=1`, and
   waits up to 10 s until it answers. It prints nothing on success, because Claude Code adds a hook's output to the model's context, and exits 2 with one line on
   every failure, because only then does Claude Code show it to the user.
-- **The control address:** `GET /_mc/status` (name, version, whether it has the page, process ID, start time, uptime, requests in progress) and `POST /_mc/stop`. A stop names the process ID and start
+- **The control address:** `GET /_mc/status` (name, version, whether it has the page and handles [pi](pi.md), process ID, start time, uptime, requests in progress) and `POST /_mc/stop`. A stop names the process ID and start
   time of the proxy it is meant for; another one answers 412 and goes on. With requests in progress it answers 409, unless forced.
 - A timeout or a reset is undecided and is tried again for about 4 s. Only an answer that is not ours means another program holds the port.
 - **Logs:** `~/.local/share/milion-context/logs/<local date>.log`, written only by the background proxy: requests, warnings and a crash. Files older than 7 days are deleted at start

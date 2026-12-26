@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · P5 step 2 · Forwarding Codex requests
+
+- **Summary:** pi's Codex requests can go through the proxy with the helper extension. Nothing is folded yet.
+- **Changes:** new `src/pi.ts`, `src/pi-extension.ts`, `tests/pi.test.ts`; `src/proxy.ts`, `src/upstream.ts`, `src/cli.ts`, `src/control.ts`, `src/lifetime.ts`, `tests/proxy.test.ts`; new [pi.md](../arch/pi.md); [INDEX.md](../arch/INDEX.md), [lifetime.md](../arch/lifetime.md), [forwarding.md](../arch/forwarding.md), [spec_layout.md](../spec_layout.md), [spec_test.md](../spec_test.md).
+- **Decisions:** the labels are `x-mc-session` and `x-mc-cwd`. Only `/codex/responses` goes to Codex. A request without labels is refused. The Codex address is a `mc serve` option, not a setting. Until the proxy confirms pi support, the address is port 0, so a failed start never sends the token anywhere.
+- **Results:** the installed pi 1.11.0 completes a turn with `read` against a fake Codex server. typecheck 0 errors; lint 0 findings; tests 385/387, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** review found four ways for the Codex token to reach a wrong listener: an address set before the proxy was confirmed, an older proxy, `HTTP_PROXY` without `NO_PROXY`, and old addresses after `/reload`. All are fixed and tested. Rejected: the body is read into memory before the 128 MiB check, as for Claude Code. Not run live.
+
 ## 2026-12-26 · P5 step 1 · Live probe of pi and Codex
 
 - **Summary:** A throwaway proxy between pi and Codex confirmed the two facts ADR 0005 depends on: Codex accepts hidden rounds, and pi falls back to HTTP when WebSocket is refused.

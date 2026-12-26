@@ -10,7 +10,7 @@ import { deleteSession, listSessions } from './sessions.ts';
 import { reportStatus } from './status.ts';
 import { createUpstream, type Upstream } from './upstream.ts';
 
-const usage = 'usage: mc --version | mc (on | off) [--global] | mc status | mc ui | mc sessions [--all] | mc sessions delete <id> [--force] | mc start | mc stop [--force] | mc serve [--port n] [--upstream url] [--upstream-proxy url] | mc config ...';
+const usage = 'usage: mc --version | mc (on | off) [--global] | mc status | mc ui | mc sessions [--all] | mc sessions delete <id> [--force] | mc start | mc stop [--force] | mc serve [--port n] [--upstream url] [--codex-upstream url] [--upstream-proxy url] | mc config ...';
 const configUsage = 'usage: mc config [--model id] | mc config (set key value | unset key) [--global] [--model key]';
 
 function usageError(message: string) {
@@ -51,6 +51,7 @@ function serve(args: string[]) {
     ({ values } = parseArgs({ args, options: {
       port: { type: 'string' },
       upstream: { type: 'string', default: 'https://api.anthropic.com' },
+      'codex-upstream': { type: 'string', default: 'https://chatgpt.com/backend-api' },
       'upstream-proxy': { type: 'string' },
     } }));
   } catch {
@@ -64,13 +65,16 @@ function serve(args: string[]) {
   }
   const base = httpUrl(values.upstream);
   if (!base) return usageError('--upstream must be an HTTP or HTTPS URL');
+  const codexBase = httpUrl(values['codex-upstream']);
+  if (!codexBase) return usageError('--codex-upstream must be an HTTP or HTTPS URL');
   const proxyUrl = values['upstream-proxy'] ?? settings.upstreamProxy;
   const proxy = proxyUrl === undefined ? undefined : httpUrl(proxyUrl);
   if (proxy === null) return usageError('--upstream-proxy must be an HTTP or HTTPS URL');
 
-  let upstream: Upstream;
+  let upstream: Upstream, codex: Upstream;
   try {
     upstream = createUpstream(base, proxy);
+    codex = createUpstream(codexBase, proxy);
   } catch {
     return usageError('Invalid upstream or upstream proxy configuration');
   }
@@ -82,7 +86,7 @@ function serve(args: string[]) {
     logs?.warn ?? (message => console.error(message)), undefined, config.resolve, () => {
       // The agent doesn't track sockets still waiting for CONNECT.
       setTimeout(() => process.exit(0), 1000).unref();
-    });
+    }, codex);
   server.on('error', (error: NodeJS.ErrnoException) => {
     console.error(`Cannot listen on port ${port}: ${error.code === 'EADDRINUSE' ? 'address already in use' : error.code}`);
     process.exitCode = 1;

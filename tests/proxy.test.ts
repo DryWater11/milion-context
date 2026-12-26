@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { buffer } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, zstdCompressSync } from 'node:zlib';
 import { createProxy, type Completion } from '../src/proxy.ts';
 import { createUpstream } from '../src/upstream.ts';
 
@@ -25,15 +25,17 @@ async function listen(t: TestContext, server: http.Server | https.Server) {
   return new URL(`${server instanceof https.Server ? 'https' : 'http'}://127.0.0.1:${port}`);
 }
 
-async function setup(t: TestContext, base: URL, proxy?: URL) {
+async function setup(t: TestContext, base: URL, proxy?: URL, codexBase?: URL) {
   const upstream = createUpstream(base, proxy);
+  const codex = codexBase && createUpstream(codexBase, proxy);
+  if (codex) t.after(codex.destroy);
   t.after(upstream.destroy);
   const logs: Completion[] = [];
   const completed = Promise.withResolvers<void>();
   const server = createProxy(upstream, info => {
     logs.push(info);
     completed.resolve();
-  });
+  }, undefined, undefined, undefined, undefined, codex);
   const url = await listen(t, server);
   function send(path = '/', options: http.RequestOptions = {}, body?: Buffer) {
     return new Promise<http.IncomingMessage>((resolve, reject) => {
@@ -46,6 +48,66 @@ async function setup(t: TestContext, base: URL, proxy?: URL) {
 function values(msg: http.IncomingMessage, name: string) {
   return msg.rawHeaders.flatMap((key, i, raw) => i % 2 === 0 && key.toLowerCase() === name ? [raw[i + 1]] : []);
 }
+
+const labels = { 'X-MC-Session': 'session-123', 'X-MC-Cwd': encodeURIComponent(`${process.cwd()}/é, %`) };
+
+test('only the Codex path switches upstream; only conversations lose their encoding', async t => {
+  const seen: { path: string; encoding?: string }[] = [];
+  const fake = http.createServer((req, res) => {
+    assert.equal(req.headers['x-mc-cwd'], undefined);
+    assert.equal(req.headers['x-mc-session'], undefined);
+    seen.push({ path: req.url!, encoding: req.headers['content-encoding'] });
+    req.pipe(res);
+  });
+  const base = await listen(t, fake);
+  const { send, logs } = await setup(t, base, undefined, new URL('/backend-api', base));
+  const summary = zstdCompressSync(' { "input": [] } ');
+  const conversation = Buffer.from('{"prompt_cache_key":"session-123"}');
+  for (const [path, encoding, input, expected] of [
+    ['/codex/responses?x=1', 'zstd', summary, summary],
+    ['/codex/responses', 'zstd', zstdCompressSync(conversation), conversation],
+    ['/codex/responses', 'identity', conversation, conversation],
+    ['/codex/responses/other', 'zstd', summary, summary],
+    ['/v1/messages', 'zstd', summary, summary],
+  ] as const) {
+    const reply = await send(path, { method: 'POST', headers: { ...labels, 'content-encoding': encoding } }, input);
+    assert.equal(reply.statusCode, 200);
+    assert.deepEqual(await buffer(reply), expected);
+  }
+  assert.deepEqual(seen, [
+    { path: '/backend-api/codex/responses?x=1', encoding: 'zstd' },
+    { path: '/backend-api/codex/responses', encoding: undefined },
+    { path: '/backend-api/codex/responses', encoding: undefined },
+    { path: '/codex/responses/other', encoding: 'zstd' },
+    { path: '/v1/messages', encoding: 'zstd' },
+  ]);
+  assert.deepEqual(logs.map(log => log.session), ['session-', 'session-', 'session-', undefined, undefined]);
+});
+
+test('Codex refuses WebSocket, missing or invalid labels and unreadable or ambiguous bodies locally', async t => {
+  const base = await listen(t, http.createServer(() => assert.fail('unexpected upstream request')));
+  const { send, server } = await setup(t, base, undefined, base);
+  assert.equal(server.listenerCount('upgrade'), 0);
+  const path = '/codex/responses';
+  const upgrade = await send(path, { headers: { Connection: 'Upgrade', Upgrade: 'websocket' } });
+  assert.equal(upgrade.statusCode, 426);
+  await buffer(upgrade);
+  async function refused(headers: http.OutgoingHttpHeaders, body: string, reason: RegExp) {
+    const reply = await send(path, { method: 'POST', headers }, Buffer.from(body));
+    assert.equal(reply.statusCode, 409);
+    const message = (await buffer(reply)).toString();
+    assert.match(message, reason);
+    assert.doesNotMatch(message, /500|502|timeout|prompt is too long/i);
+  }
+  for (const headers of [{}, { ...labels, 'X-MC-Session': '../500' }, { ...labels, 'X-MC-Cwd': '%ZZ' },
+    { ...labels, 'X-MC-Cwd': 'relative' }, { 'X-MC-Session': 'id' }]) {
+    await refused(headers, '{}', /helper extension did not label/);
+  }
+  await refused({ ...labels, 'content-encoding': 'gzip' }, '{}', /encoding/);
+  await refused({ ...labels, 'content-encoding': 'zstd' }, '{}', /body/);
+  await refused({ ...labels, 'session-id': 'session-123' }, '{}', /body/);
+  for (const body of ['timeout 502 prompt is too long', 'null', '[]', '{"prompt_cache_key":null}']) await refused(labels, body, /body/);
+});
 
 test('binary upload, gzip error reply, ordered headers and completion metadata', async t => {
   const input = Buffer.from([0, 1, 128, 255]);
