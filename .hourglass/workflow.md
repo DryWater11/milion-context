@@ -56,11 +56,3 @@ Answers given at init; `/impl` was filled from the `impl.*` rows, `/bookkeep` fr
 ## Hooks
 
 (none)
-
-## Genesis
-
-| Key | Value |
-|---|---|
-| start-point | M2 |
-| vision | memory/vision.md |
-| roadmap | memory/roadmap.md |

@@ -7,6 +7,17 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · P3 · Daily use, M2 closed, end of genesis
+
+- **Summary:** milion-context can be connected, configured, checked and disconnected with one tool, and starts by itself. The user closed M2 and the project's start phase (genesis) on 2026-12-26 17:48, without the trial week.
+- **Changes:** the code is in the entries of P3 steps 1 to 6 below. Graduation: `memory/vision.md` and `memory/roadmap.md` deleted; new [spec_nogoal.md](../spec_nogoal.md); success criteria with their checks in [SPEC.md](../SPEC.md);
+  `CLAUDE.md`, `.hourglass/workflow.md` (`## Genesis` removed), [spec_differences.md](../spec_differences.md), [INDEX.md](../arch/INDEX.md), [claude-code.md](../arch/claude-code.md) (three facts from the plan).
+- **Decisions:** the user closed M2 although one of its criteria, a week without billion-context, is not met; step 7 became an open-ended observation under Deferred. No new ADR: every decision the vision argued is in ADRs 0001 to 0004.
+  No principles file, because the vision had none.
+- **Results:** milestones: M0 (P1), M1 (P2), M2 (P3, trial open), M3 (P4), M4 (P5). typecheck 0 errors; lint 0 findings; tests 544/546, 0 failures, 2 skipped. The live tests and the kernel's own tests were not run again; no code changed.
+- **Issues and follow-ups:** when this was closed, `mc status` showed neither Claude Code nor pi connected, and Claude Code went through billion-context on port 18789. That `/status` shows **Auto mode server** as `Enabled` is unconfirmed, and
+  whether `DISABLE_AUTO_COMPACT` is needed is still unverified.
+
 ## 2026-12-26 · P5 · pi on Codex, M4 complete
 
 - **Summary:** pi's Codex conversations go through the same proxy as Claude Code's and are folded by the same engine. One command connects pi and one disconnects it.
@@ -104,7 +115,7 @@ even after they drop out of the 10-entry summary there.
 ## 2026-12-26 · Feature · Cache hit rate and fold payback on the session page
 
 - **Summary:** The session page shows the cache hit rate, the causes of misses and when folds pay back (feedback 3 in `vision_user.md`).
-- **Changes:** new `src/engine/cache.ts`, `tests/cache.test.ts`; `src/loop.ts`, `src/engine/host.ts`, `src/engine/status.ts`, `src/engine/budget.ts`, `src/engine/detail.ts`, `src/ui/detail.js`, `src/ui/chart.js`, `src/ui/style.css`, `tests/ui-detail.test.ts`, `tests/ui.test.ts`, `tests/live.ts`; new `docs/how-it-works.md` (feedback 2); [web-ui.md](../arch/web-ui.md), [vision.md](../vision.md), [spec_differences.md](../spec_differences.md), [spec_layout.md](../spec_layout.md), [spec_test.md](../spec_test.md). Built on `worktree-fix-tool-additions`.
+- **Changes:** new `src/engine/cache.ts`, `tests/cache.test.ts`; `src/loop.ts`, `src/engine/host.ts`, `src/engine/status.ts`, `src/engine/budget.ts`, `src/engine/detail.ts`, `src/ui/detail.js`, `src/ui/chart.js`, `src/ui/style.css`, `tests/ui-detail.test.ts`, `tests/ui.test.ts`, `tests/live.ts`; new `docs/how-it-works.md` (feedback 2); [web-ui.md](../arch/web-ui.md), `vision.md` (since deleted), [spec_differences.md](../spec_differences.md), [spec_layout.md](../spec_layout.md), [spec_test.md](../spec_test.md). Built on `worktree-fix-tool-additions`.
 - **Decisions:** the kernel's `buildCacheReport` does the arithmetic. No dollar amounts, chart or table of all folds. Its default prices do not fit Claude: the write price comes from the replies, the read price from a small table of models (Anthropic's price list, 2026-12-26), output is 5×. Fold sizes are scaled to real tokens, because local counts are 1.6 to 1.7 times too low. A fold no reply has used counts as open; the kernel would call it paid back.
 - **Results:** a real Claude Code session with one fold recorded all 7 of its replies with cache reads and one-hour cache writes. typecheck 0 errors; lint 0 findings; tests 377/379, 0 failures, 2 skipped; kernel tests 1706/1706; the live test `live compress in auto mode` passes. Screenshots checked at 1200 and 400 px.
 - **Issues and follow-ups:** the other live tests were not run. Saved sessions have no cache data for past requests. If the cache expires within four requests after a fold and before a mostly cached reply, the kernel counts that miss as the fold's. The read price table needs a check for each new model. One of two full test runs on the finished code failed in `tests/config.test.ts`, which this change does not touch; see the last item of the coverage gaps in [spec_test.md](../spec_test.md).

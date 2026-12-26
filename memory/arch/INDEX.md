@@ -25,7 +25,7 @@ cli (mc)  ──► settings editor        web UI ──► /_mc/api/
    │                                                    │
    └────────────► proxy server ◄────────────────────────┘
                      │
-          harness adapter (Claude Code; pi in M4)
+          harness adapter (Claude Code, pi)
                      │
           session store ◄── engine host ──► vendor/acp-kernel
                      │

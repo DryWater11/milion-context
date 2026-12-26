@@ -70,6 +70,9 @@ Served inside the proxy, not through MCP ([ADR 0002](../adr/0002-compression-too
 - **Whether `DISABLE_AUTO_COMPACT` is needed is unverified.** billion-context sets it so that Claude Code's own
   compaction does not compete with the model's.
 - **The start hook must finish before the first model request.** Claude Code 2.1.354 waits for it: in the live test the first request reached a proxy that the hook had just started, without a retry.
+- **A hook's background process keeps the hook open** for up to 10 s longer unless its output is redirected (docs).
+- **Claude Code keeps `settings.local.json` out of git only when it writes the file itself**, so `mc on` warns when git does not ignore it.
+- **A changed `env` in a settings file is applied again in running sessions** according to the docs; not tested.
 - **A write can fail between the record and the settings file, or right after it.** Then the record and the file disagree; dropping the record there once left the proxy's URL in the settings for good.
 - **Large numbers and duplicate keys** in a settings file do not survive an edit, because the file goes through `JSON.parse`; only the exact restore keeps them.
 

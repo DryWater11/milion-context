@@ -2,7 +2,7 @@
 
 Part of the spec; index in [SPEC.md](SPEC.md).
 
-**The same compression** (success criterion 1 in [vision.md](vision.md)) means what billion-context 0.1.219 does for Claude Code in proxy mode with the
+**The same compression** (success criterion 1 in [SPEC.md](SPEC.md)) means what billion-context 0.1.219 does for Claude Code in proxy mode with the
 user's settings. `tests/replay.test.ts` checks it ([spec_test.md](spec_test.md)). Every known difference is in one of the two lists below; a new
 one needs the user's approval.
 
