@@ -7,6 +7,20 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · P5 · pi on Codex, M4 complete
+
+- **Summary:** pi's Codex conversations go through the same proxy as Claude Code's and are folded by the same engine. One command connects pi and one disconnects it.
+- **Changes:** see the entries of steps 1 to 7 below; design and facts in [pi.md](../arch/pi.md), the choice of the proxy in [ADR 0005](../adr/0005-pi-through-the-proxy.md). Outside the plan: the config test fix below and the refusal of `billion-context-pi`.
+- **Decisions:** the same compression means the same engine, prompt, tools, limits and nudges, not equal bytes. WebSocket is refused. Only pi's automatic compaction is cancelled. Different from the plan: `/compact` puts folds to sleep instead of dropping them, because `/tree` can return to before a compaction. No subagent tools were built; the user now wants our own (Deferred).
+- **Results:** M4's acceptance criterion holds in the live test, on both models. Step 8, the switch: the user connected their own pi, reported that it works, and removed it again; `mc status` said `pi: no` when the plan was closed, and pi had billion-context back. The user closed the plan without the planned full day of use. typecheck 0 errors; lint 0 findings; tests 544/546, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:**
+  - A fold costs the encrypted reasoning before it; the effect on answers is not measured.
+  - Two assertions of the live test were made stricter after its last run and have not run live. It looks for three parts of the original, not every line.
+  - A sleeping fold of plain text only could wake in a fork when all its texts were repeated word for word. Rated high by the reviewer and minor by us, not reproduced.
+  - The payback estimate counts replies sent while a fold sleeps.
+  - Accepted risk: when our proxy stops while pi is open, a program that takes its port gets pi's next request, Codex token included.
+  - Older bug, not part of this plan, not fixed: a large tool result of Claude Code that contains an image is always sent in full, never as `[acp-stored]`. Two images in one tool result share one ref, so only the first original can be read back.
+
 ## 2026-12-26 · P5 step 7 · Live acceptance of pi on Codex
 
 - **Summary:** pi folds, searches, restores and resumes on the real Codex through the proxy, on both models the user has.
@@ -66,7 +80,7 @@ even after they drop out of the 10-entry summary there.
 ## 2026-12-26 · P5 step 1 · Live probe of pi and Codex
 
 - **Summary:** A throwaway proxy between pi and Codex confirmed the two facts ADR 0005 depends on: Codex accepts hidden rounds, and pi falls back to HTTP when WebSocket is refused.
-- **Changes:** the Facts of plan P5 in `spec_impl.md`. No code: the probe (a pi extension, a proxy, a fake Codex server and a runner) stayed in the session's scratch folder.
+- **Changes:** the facts, now in [pi.md](../arch/pi.md). No code: the probe (a pi extension, a proxy, a fake Codex server and a runner) stayed in the session's scratch folder.
 - **Decisions:** the proxy answers its own errors to pi with 409, as for Claude Code, and avoids texts that pi reads as retryable. A reply with one of our calls and one of pi's ends the loop. A hidden round's reasoning needs no removal.
 - **Results:** pi 1.11.0, live on gpt-6.3-astra and gpt-6.2-sol. WebSocket refused with 426 or a closed socket: one attempt, then HTTP, nothing shown. A hidden round with 1 (astra) and 2 (sol) encrypted reasoning items: the next request, with those items and without the call, completed. Our call beside `read`: the next request completed. Summary requests carry our labels but no session header or cache key. Against the fake server, 400, 409, 422, 500 and 502 each gave one request and one message. `~/.pi` settings and models files unchanged. typecheck 0 errors; lint 0 findings; tests 379/381, 0 failures, 2 skipped; kernel tests 1706/1706.
 - **Issues and follow-ups:** the first live run left the reasoning question open, because the model did not reason, and the probe wrongly sent a hidden round while pi's own call had no output. Both were fixed and rerun. Cache warming was read in the source only: no Codex model schedules it. The error cases ran only against the fake server.

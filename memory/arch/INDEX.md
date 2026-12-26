@@ -18,7 +18,7 @@ stay true, the bugs that must not come back, and the tests.
 
 ## The layers
 
-**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI. The pi adapter (M4) is built and passed its live test; the user's switch is step 8 of P5 ([pi.md](pi.md), [spec_impl.md](../spec_impl.md)).
+**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI. So is the pi adapter ([pi.md](pi.md)).
 
 ```
 cli (mc)  ──► settings editor        web UI ──► /_mc/api/

@@ -3,7 +3,7 @@
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
 **Where.** `src/pi-extension.ts` (the helper extension, runs inside pi), `src/pi.ts` (reads labels and bodies in the proxy), `forwardCodex` in `src/proxy.ts`, `src/engine/responses.ts` (the Codex format), `src/codex-loop.ts` (joins the rounds), `src/connect.ts` and `src/pi-entries.ts` (`mc on pi`, `mc off pi`).
-Why pi uses the proxy: [ADR 0005](../adr/0005-pi-through-the-proxy.md). Facts about pi and Codex: plan P5 in [spec_impl.md](../spec_impl.md).
+Why pi uses the proxy: [ADR 0005](../adr/0005-pi-through-the-proxy.md).
 
 ## Design
 
@@ -62,6 +62,30 @@ Not built here; pi has plugins for them. A subagent that runs as its own pi proc
 - **A fork** can start from an earlier message, so it is shorter than its parent and history matching would miss it. The label names the parent; without it, the usual matching decides, among pi sessions only.
 - **Compaction.** The extension cancels only pi's automatic one (`threshold`), and only while our proxy handles a Codex model. `/compact` and the recovery after a too long prompt run as usual.
 - **`meta.json`** holds `harness: "pi"`. A session without the field is Claude Code's. A session ID saved by the other harness is refused.
+
+## Facts about pi and Codex
+
+Found on 2026-12-26 with pi 1.11.0. "Live" means tested against Codex on GPT-6.3 Astra and GPT-6.2 Sol, "fake" against an invented Codex server, "source" read in pi's installed code.
+
+- **Address** (live): `registerProvider('openai-codex', { baseUrl })` changes only the address. pi appends `/codex/responses`; the default base is `https://chatgpt.com/backend-api`.
+- **WebSocket** (live): does pi fall back to HTTP after a refusal? Yes. After a 426 or a closed socket it makes one attempt, then uses HTTP for the rest of the session, and shows nothing. Each summary request tries
+  WebSocket again.
+- **Requests** (live): over HTTP the body is the full history, compressed with zstd. `session-id`, `prompt_cache_key` and our session label all hold pi's session ID. `before_provider_headers` adds the labels.
+- **System prompt** (live, source): a `developer` item, but not always the first one: an `additional_tools` developer item can come before it. The prompt goes into the first developer item that has content; our
+  tools go into the `additional_tools` item when there is one, else into `tools`.
+- **Hidden rounds** (live): does Codex accept our tools and prompt, a hidden round, and later its reasoning without its call? Yes, all of them: the next request was answered normally with 1 or 2 such encrypted reasoning
+  items in it, and Codex reported none as removed.
+- **Our call beside a harness call** (live): the loop ends there. Every `function_call` in a request needs its `function_call_output`, so a hidden round is refused while pi's own call has no output. When the loop ends
+  and our call is left out, pi's next request is accepted.
+- **Codex errors** (live): a refused request can be HTTP 200 with an SSE `error` event and no `response.created`, so the status alone does not show success.
+- **Our errors** (fake, source): which status makes pi show an error once, without retries? 400, 409, 422, 500 and 502 all do with pi's default retry settings: one request, one message. Use 409, as for Claude Code.
+  Not 429: pi replaces its text with a usage-limit message. The text matters too: `500`, `502` or `timeout` in it causes retries, and `prompt is too long` starts overflow recovery. An SSE `error` event is shown with the prefix `Codex error: `, a `response.failed` without it.
+- **Summary requests** (live), for a branch and for `/compact`: our labels, but no `session-id`, `x-client-request-id`, `prompt_cache_key` or tools.
+- **Cache warming** (source): none of pi's 11 Codex models declares a cache lifetime, so pi sends no such request. One would keep `prompt_cache_key` and set `max_output_tokens` to 16.
+- `session_before_compact` names the reason: `manual`, `threshold` or `overflow` (docs).
+- If an extension fails to load or a handler throws, pi reports it and goes on without it (docs).
+- pi rewrites its own `settings.json`, so an exact restore by `mc off pi` will be rare; removing only our entry is the usual case.
+- The kernel converts this format: `responsesToCore` and `coreToResponses` in `vendor/acp-kernel/src/wire/responses.ts`.
 
 ## Invariants
 
