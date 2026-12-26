@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · P5 step 5 · pi sessions
+
+- **Summary:** pi's folds survive a restart, `/fork`, `/tree`, `/compact` and a model switch, pi's automatic compaction is off while our proxy handles the session, and session lists show the harness.
+- **Changes:** `src/engine/` (`adoption.ts`, `budget.ts`, `host.ts`, `responses.ts`, `restore.ts`, `session.ts`), `src/pi-extension.ts`, `src/pi.ts`, `src/proxy.ts`, `src/sessions.ts`, `src/store.ts`, `src/upstream.ts`, `src/ui/`; new `tests/pi-sessions.test.ts`, `tests/pi-helper.ts`, `tests/pi-installed.ts`; [pi.md](../arch/pi.md), [compression.md](../arch/compression.md), [web-ui.md](../arch/web-ui.md), [INDEX.md](../arch/INDEX.md), [spec_layout.md](../spec_layout.md), [spec_test.md](../spec_test.md).
+- **Decisions:** for pi, a compaction puts folds to sleep instead of deleting them, because `/tree` can return to before it. Tool calls and results are identified by content and call ID (approved by the user after content alone lost a new result). New label `x-mc-parent`; saved fields `harness` in `meta.json` and `reasoningIds` in `state.json`, both for pi only.
+- **Results:** the step's tests 127/127. typecheck 0 errors; lint 0 findings; tests 512/514, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** Three whole-diff review rounds and one of the call ID change; its last small fix (IDs of repeated text in hidden rounds) was checked without another round. Known limit: a sleeping fold of plain text only can wake in a fork when all its texts were repeated word for word. The first full run failed in `tests/config.test.ts` (known, under load); three runs of that file and the next full run passed. Not run live. pi shows "Auto-compaction cancelled" when we cancel; whether that repeats every turn is for step 7. The payback estimate counts replies sent while a fold sleeps.
+
 ## 2026-12-26 · P5 step 4 · Folding for Codex
 
 - **Summary:** pi's Codex conversations are folded like Claude Code's: the model gets our tools, compresses its history, and pi sees one normal reply.

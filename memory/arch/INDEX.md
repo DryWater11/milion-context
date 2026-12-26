@@ -18,7 +18,7 @@ stay true, the bugs that must not come back, and the tests.
 
 ## The layers
 
-**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI. The pi adapter (M4) is **partly built**: it forwards and folds Codex requests ([pi.md](pi.md)); sessions and `mc on pi` are planned in P5 in [spec_impl.md](../spec_impl.md).
+**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI. The pi adapter (M4) is **partly built**: it forwards and folds Codex requests and keeps pi's sessions ([pi.md](pi.md)); `mc on pi` is planned in P5 in [spec_impl.md](../spec_impl.md).
 
 ```
 cli (mc)  ──► settings editor        web UI ──► /_mc/api/

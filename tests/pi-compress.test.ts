@@ -8,7 +8,7 @@ import { hash } from 'node:crypto';
 import { countMessageTokens, createCore, defaultConfig } from '#acp-kernel';
 import { createEngine } from '../src/engine/host.ts';
 import { responses } from '../src/engine/responses.ts';
-import { newSession } from '../src/engine/session.ts';
+import { hydrate, newSession, snapshot } from '../src/engine/session.ts';
 import { responsesToCore, type BiliMessage, type ResponsesRequestBody } from '#acp-kernel/wire';
 import { createBudget, responseWire } from '../src/engine/budget.ts';
 import { cacheReport, readUsage } from '../src/engine/cache.ts';
@@ -749,6 +749,50 @@ test('Responses item and part matrix stays byte-exact around an unrelated fold',
     }
   }
   assert.deepEqual(failures, []);
+});
+
+test('unpaired cores keep kernel ids across hidden rounds, including repeats within a round', () => {
+  const batch = [{ type: 'message', ...user('Again') }, message('check', 'Checking.'),
+    { type: 'reasoning', summary: [{ type: 'summary_text', text: 'Thinking.' }] },
+    { role: 'user', type: 'message', content: [...user('left').content, ...user('right').content] }];
+  const body = { input: [...batch, ...batch, ...batch, ...batch] };
+  const expected = responsesToCore(body).msgs.map(m => m.id);
+  assert.equal(expected.length, 20);
+  assert.deepEqual(responseWire(body).msgs.map(m => m.id), expected);
+  const wire = responses.decode({ input: batch }, new Set());
+  const cores = [...wire.msgs, ...wire.round([...batch, ...batch], []), ...wire.round(batch, [])];
+  assert.deepEqual(cores.map(m => m.id), expected);
+});
+
+for (const fold of [false, true]) test(`hidden assistant repeats keep ${fold ? 'a later round fold' : 'ids and refs'} on resend and restart`, () => {
+  const core = createCore(), config = defaultConfig(256000), session = newSession();
+  config.compress.minCompressRange = 0;
+  const check = (n: number) => message(String(n), 'Checking. '.repeat(500));
+  const input = [{ type: 'message', ...user('Start') }, check(0)], wire = responses.decode({ input }, new Set());
+  const repeats = [check(1), check(2), check(3)];
+  const tail = Array.from({ length: 12 }, (_, i) => ({ type: 'message', ...user(chunk(`tail${i}`)) }));
+  // The host replays round records outside its foldable history. Exercise the
+  // kernel directly with the decoded rounds to check ref and fold continuity.
+  const messages = [...wire.msgs, ...repeats.flatMap(item => wire.round([item], [])), ...wire.round(tail, [])];
+  const initial = core.processTurn({ messages, state: session.state, config, tokenCount: 0 });
+  session.state = initial.state;
+  const ref = initial.state.messageRefs.byRaw[messages[2]!.id]!;
+  if (fold) {
+    const applied = core.applyCompression({ messages, state: session.state, config, ranges: [{ startRef: ref, endRef: ref,
+      summary: 'CHECK_SUMMARY The assistant was checking the same inventory again.' }] });
+    assert.equal(applied.result.blocksCreated, 1);
+    session.state = applied.state;
+  }
+  for (const state of [session.state, hydrate(structuredClone(snapshot(session))).state]) {
+    const full = responses.decode({ input: [...input, ...repeats, ...tail] }, new Set()).msgs;
+    const next = core.processTurn({ messages: full, state, config, tokenCount: 0 });
+    if (fold) {
+      assert.ok(next.messages.some(m => m.text?.includes('CHECK_SUMMARY')));
+      assert.ok(!next.messages.some(m => m.id === full[2]!.id));
+    }
+    assert.deepEqual(full.map(m => m.id), messages.map(m => m.id));
+    assert.deepEqual(next.state.messageRefs, initial.state.messageRefs);
+  }
 });
 
 test('split part matrix keeps file references before, between and after folded cores', () => {

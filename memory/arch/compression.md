@@ -47,7 +47,7 @@ state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists
 | Item | Content |
 |---|---|
 | `state.json` | Version, SHA-256 digest and everything needed to continue. Its rename is the commit point of a save |
-| `meta.json` | IDs, project, directory, times, model, label, and the history fingerprint that fork matching reads |
+| `meta.json` | IDs, harness (only for pi), project, directory, times, model, label, and the history fingerprint that fork matching reads |
 | `exports/` | Files written by `decompress`, `acp_retrieve` and `acp_read_original_image` |
 | `agents/<agent-id>/` | The same for one subagent |
 
@@ -56,6 +56,7 @@ state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists
   removed by someone else stops the request and is left as it is.
 - **A new session ID** inherits from the saved session with the longest matching history: its whole history begins this one, or it breaks off only in
   its last 20 %. A subagent looks only at its parent session. The parent's folder is never written.
+- pi's sessions differ in forks, branches and compaction: [pi.md](pi.md).
 - **After `/compact`** the first request starts with Claude Code's summary; blocks that are not fully present are dropped with their originals. A
   `compaction` request that still carries the old history drops nothing. The boundary replaces the live state object, so an older request that is still running keeps its own view
   and can neither change nor save the new one; its `compress` fails. A history that is only shorter (rewind, retry) drops nothing either.
@@ -65,7 +66,7 @@ state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists
 - **Last use** is the latest of a session and its subagents. Every conversation request counts: unchanged state still updates `meta.json`, at most once a minute. A folder without readable
   metadata is shown as damaged and counts by its newest file.
 - **The label** is the first user message with real text, without what Claude Code adds, at most 80 characters (`sessionLabel` in `src/claude-code.ts`). The first request that yields one sets it, side replies and compactions do not, and it is never replaced. It is never logged.
-- `mc sessions` lists the sessions of this project, `--all` those of every project. `mc sessions delete <id>` takes a unique prefix over all projects and refuses a session used in the last hour
+- `mc sessions` lists the sessions of this project with their harness, `--all` those of every project. `mc sessions delete <id>` takes a unique prefix over all projects and refuses a session used in the last hour
   without `--force`.
 - **A delete** renames the folder to a random name in `.trash` beside `sessions/`, in one step, then removes it; the next delete or expiry finishes an interrupted removal. Links are never followed.
 - The next request of a deleted session succeeds: uncompressed, or like any fork if a surviving session shares its history.

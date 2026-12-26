@@ -93,6 +93,8 @@ renamed.
 | `tests/large-results.test.ts` | Large-result storage and `acp_retrieve` | — | [compression.md](arch/compression.md) |
 | `tests/session-commands.test.ts` | Session list, delete, expiry and the search for traces | — | [compression.md](arch/compression.md) |
 | `tests/sessions.test.ts` | Session folders: restart, damage, deletion, forks, `/compact`, overlap | — | [compression.md](arch/compression.md) |
+| `tests/pi-sessions.test.ts` | pi sessions: resume, forks, branches, compaction, harness | — | [pi.md](arch/pi.md) |
+| `tests/pi-helper.ts`, `tests/pi-installed.ts` | Runs the installed pi with a temporary home and an invented login; the session tests that need it | `installedTests` | [pi.md](arch/pi.md) |
 | `tests/temp.ts` | A temporary data folder per test | `tempRoot` | [spec_test.md](spec_test.md) |
 | `tests/replay.test.ts` | Compares our requests with billion-context's recorded ones | `allowedDifferences` | [spec_test.md](spec_test.md) |
 | `tests/replay-cases.ts` | The invented conversations | `cases` | [spec_test.md](spec_test.md) |

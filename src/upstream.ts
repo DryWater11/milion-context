@@ -42,7 +42,7 @@ export function createUpstream(base: URL, proxy?: URL) {
     /** With `body`, sends that instead of the request's own stream; `plainReply` asks for a reply that is not encoded. */
     request(req: IncomingMessage, onReply: (reply: IncomingMessage) => void, body?: Buffer, plainReply = false, plainBody = false) {
       const headers = forwardedHeaders(req, base.host, [
-        'x-mc-session', 'x-mc-cwd', 'x-mc-provider', ...(plainBody ? ['content-encoding'] : []),
+        'x-mc-session', 'x-mc-cwd', 'x-mc-parent', 'x-mc-provider', ...(plainBody ? ['content-encoding'] : []),
         ...(body ? ['content-length', 'expect'] : []), ...(plainReply ? ['accept-encoding'] : [])]);
       if (body) headers.push('Content-Length', String(body.length));
       if (plainReply) headers.push('Accept-Encoding', 'identity');

@@ -102,7 +102,7 @@ function* describe(folder: string, size = false, agentId?: string, projects?: Se
   }
   const stats = size || damaged ? yield* files(folder) : undefined;
   if (damaged) last = Math.max(last, stats!.newest);
-  return { last, cwd, configCwd, model, created: main?.created, label: main?.label, damaged, bytes: stats?.bytes ?? 0,
+  return { last, cwd, configCwd, model, harness: main?.harness, created: main?.created, label: main?.label, damaged, bytes: stats?.bytes ?? 0,
     agents: agents.sort((a, b) => b.lastUse - a.lastUse) };
 }
 
@@ -161,9 +161,9 @@ async function scan(root: string, skipUnreadable: boolean, target?: string, agen
         step = walk.next();
       }
       if (projects) continue;
-      const { last, cwd, model, label, created, damaged, bytes, agents } = step.value;
+      const { last, cwd, model, harness, label, created, damaged, bytes, agents } = step.value;
       const project = basename(dirname(folder));
-      rows.push({ id, shortId, cwd, project, model, label, damaged, lastUse: last, size: bytes, agents,
+      rows.push({ id, shortId, cwd, project, model, harness, label, damaged, lastUse: last, size: bytes, agents,
         ...(target && { created, agentId, folder, stamp, configCwd: step.value.configCwd }) });
     } catch (error) {
       if (!skipUnreadable) throw error;
@@ -233,13 +233,14 @@ export async function listSessions(all: boolean) {
   const root = all ? '' : projectRoot(process.cwd());
   const known = all ? [] : [projectName(root), projectName(process.cwd())];
   const rows = await scan(dataRoot, false);
-  return rows.flatMap(({ shortId, lastUse, cwd, project, model, damaged, size }) => {
+  return rows.flatMap(({ shortId, lastUse, cwd, project, model, harness, damaged, size }) => {
     if (!all) {
       try {
         if (cwd ? relative(root, projectRoot(cwd)) !== '' : !damaged || !known.includes(project)) return [];
       } catch { return []; }
     }
     const line = [shortId, local(lastUse), model || '-', readable(size)];
+    if (harness) line.push(harness);
     if (damaged) line.push('(damaged)');
     if (all) line.push(cwd || '-');
     return [line.join('  ').replace(/[\r\n]/g, ' ')];

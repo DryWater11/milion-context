@@ -221,7 +221,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       });
     }
 
-    async function converse(key: string, session: string, agent?: string, cwd?: string) {
+    async function converse(key: string, session: string, agent?: string, cwd?: string, parent?: string) {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
       const raw = Buffer.concat(chunks);
@@ -267,7 +267,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
         }
         if (disconnected()) return;
         const live = active.get(id);
-        const info = pi ? piSession(pi, cwd!) : body!;
+        const info = pi ? piSession(pi, cwd!, parent) : body!;
         const entry = live?.store.reuse(info, !!lane) ? live : { store: openStore(session, agent, info, warn, root, !!lane), users: 0 };
         turn = pi ? engine.beginWith(responses, key, pi, entry.store, lane, project, settings)
           : (claude = engine.begin(key, body!, entry.store, lane, project, settings));
@@ -325,10 +325,10 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     async function forwardCodex() {
       if (req.headers.upgrade?.toLowerCase() === 'websocket') return answer(426, 'invalid_request_error', 'Use HTTP for Codex');
       if (!codex) throw new Error('No Codex upstream configured');
-      const { session, cwd } = labels(req.headers);
+      const { session, cwd, parent } = labels(req.headers);
       sessions.set(req, session);
       if (req.headers.expect) res.writeContinue();
-      await converse(session, session, undefined, cwd);
+      await converse(session, session, undefined, cwd, parent);
     }
 
     if (isCodex) {

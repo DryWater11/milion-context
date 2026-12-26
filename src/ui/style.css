@@ -87,6 +87,7 @@ li div div, details li div { margin-top: 3px; font-size: 13px; color: var(--soft
 strong { font-weight: 600; }
 strong span, strong em { margin-left: 10px; font: 600 12px system-ui; white-space: nowrap; }
 strong em { color: var(--active); }
+strong small, h1 small { margin-left: 10px; font: 600 12px system-ui; color: var(--soft); }
 details { margin-top: 8px; }
 summary { width: fit-content; cursor: pointer; }
 details ul { margin: 8px 0 0 6px; border-left: 2px solid var(--line); }

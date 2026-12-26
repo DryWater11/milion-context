@@ -251,6 +251,7 @@ export function detail(section, id, agent, back) {
       if (before?.summary !== after?.summary) loaded = '';
       if (next !== data) {
         title.textContent = next.label || agent || id;
+        if (next.harness) title.append(element('small', next.harness));
         meta.textContent = `${path} · ${next.project} · ${next.model || 'Unknown model'} · Last used ${new Date(next.lastUse).toLocaleString()} · ${size(next.size)}`;
         remove.hidden = !!agent;
         remove.onclick = () => ask(page, next, () => { location.hash = back; });

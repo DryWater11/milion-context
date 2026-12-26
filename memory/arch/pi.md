@@ -5,12 +5,12 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 **Where.** `src/pi-extension.ts` (the helper extension, runs inside pi), `src/pi.ts` (reads labels and bodies in the proxy), `forwardCodex` in `src/proxy.ts`, `src/engine/responses.ts` (the Codex format), `src/codex-loop.ts` (joins the rounds).
 Why pi uses the proxy: [ADR 0005](../adr/0005-pi-through-the-proxy.md). Facts about pi and Codex: plan P5 in [spec_impl.md](../spec_impl.md).
 
-**Built so far:** forwarding and folding, tested against a fake Codex server only. Resume, forks and `/compact` are step 5 of P5, `mc on pi` is step 6.
+**Built so far:** forwarding, folding and sessions, tested against a fake Codex server only. `mc on pi` is step 6 of P5.
 
 ## Design
 
 - **The helper extension** runs `mc start`, asks the proxy whether it handles pi, sets pi's Codex address to it, and labels requests. pi waits for this before its first request.
-- **Labels:** `x-mc-session` (pi's session ID) and `x-mc-cwd` (the working directory, percent-encoded). The proxy removes them, and `x-mc-provider`, from every request it forwards.
+- **Labels:** `x-mc-session` (pi's session ID), `x-mc-cwd` (the working directory, percent-encoded) and, in a fork, `x-mc-parent` (the parent's ID, read from the header line of its session file). The proxy removes them, and `x-mc-provider`, from every request it forwards.
 - **Only Codex requests are labelled.** The extension registers a random marker header on the `openai-codex` provider; the header hook labels only requests that carry it, then removes it.
   The current model cannot decide this: a summary can go to another provider.
 - **Only the path `/codex/responses`** goes to the Codex upstream (`https://chatgpt.com/backend-api`, or `mc serve --codex-upstream`). Everything else goes where it went before.
@@ -32,8 +32,21 @@ The engine, prompt, tools and limits are those of [compression.md](compression.m
 - **Removed reasoning.** Codex reports reasoning it left out in `input_transformations`. Those items count as 0 tokens and give a fold no saving. From GPT-6.2 on it removes reasoning that follows an edit of
   earlier input (`prefix_mismatch`, from pi's source), and a fold is such an edit. How much a fold loses this way is not measured yet.
 
+## Sessions
+
+- **Message identity.** A tool call or result is known by its content plus its call ID, which pi keeps across Codex models, restarts and forks (`responseWire` in `src/engine/budget.ts`). Plain text and reasoning have
+  no call ID and are known by content, as for Claude Code.
+- **Sleeping folds.** `/tree` can return to any earlier point, also to before a compaction, so nothing is deleted. A fold whose messages are not all in the history goes dormant: it is neither sent nor shown to the model, and its
+  originals stay on disk until the session is deleted or expires. It wakes only when the history was switched, never while it just continues (`branch` in `src/engine/adoption.ts`).
+- **Missing reasoning does not count**, because pi drops the reasoning of another model after a switch. `reasoningIds` in `state.json` (pi only, optional) remembers which folded messages were reasoning.
+- **Overlapping folds** from different branches: the one that covers more messages is active, the newer one on a tie.
+- **A fork** can start from an earlier message, so it is shorter than its parent and history matching would miss it. The label names the parent; without it, the usual matching decides, among pi sessions only.
+- **Compaction.** The extension cancels only pi's automatic one (`threshold`), and only while our proxy handles a Codex model. `/compact` and the recovery after a too long prompt run as usual.
+- **`meta.json`** holds `harness: "pi"`. A session without the field is Claude Code's. A session ID saved by the other harness is refused.
+
 ## Invariants
 
+- `acp_retrieve`, `decompress` and `search_context` see only the current history and its active folds, never another branch.
 - Text the kernel removed never goes to Codex, and text it kept goes out exactly once, in the kernel's order. A test folds every single part of a sample history, and many ranges, to check this.
 - Codex credentials go only to a proxy that has just confirmed that it handles pi. Until then the address is port 0, where nothing can listen, so requests fail and never go to Codex directly.
 - A Codex request without valid labels, or with a body that cannot be read, is refused with 409 and never forwarded.
@@ -49,9 +62,10 @@ The engine, prompt, tools and limits are those of [compression.md](compression.m
 - **After `/reload`, models from `--models` keep the old address**: pi refreshes only the selected one. `session_start` updates the others.
 - **Rebuilding a changed item from its original** sent removed text again, twice: a partly folded opening message, and a clipped answer with inline `<think>` text. Hence the rendering rule above.
 - **The kernel protects every part that shares the opening message's `wireIndex`**, so only its first part keeps one.
+- **Recognising messages by content alone** let a sleeping fold of `read(A) → X` wake on a branch that held `read(B) → X` and `read(A) → Y`; the new result never reached Codex. Hence the call IDs.
 - **pi decides retries from the error text.** A lost connection to Codex names its error code, so pi may retry that one, as it would without the proxy.
 
 ## Tests
 
 `tests/pi.test.ts` runs the installed pi with a temporary agent directory, an invented login, a fake Codex server and a guard that blocks every other connection. It is skipped when
-pi is not installed. `tests/proxy.test.ts` covers the refusals, `tests/pi-compress.test.ts` the folding.
+pi is not installed. `tests/proxy.test.ts` covers the refusals, `tests/pi-compress.test.ts` the folding, `tests/pi-sessions.test.ts` the sessions.

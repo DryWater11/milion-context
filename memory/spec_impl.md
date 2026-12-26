@@ -145,7 +145,7 @@ subagent tools; importing billion-context's sessions; new web UI views.
 - **WebSocket is refused**, and pi falls back to HTTP.
 - **Failures:** as for Claude Code. A request stops with a clear error and never goes on uncompressed; when the proxy cannot start, Codex requests in pi fail.
 - **Compressed:** Codex conversations, `--print` and `--no-session` runs included. pi's own summary requests pass through unchanged. Runs with `--no-extensions` bypass the proxy.
-- **Session changes:** `/fork` inherits the folds. `/tree` keeps them, so they are back when the user returns to that branch. `/compact` drops the folds whose messages are gone.
+- **Session changes:** `/fork` inherits the folds. `/tree` keeps them, so they are back when the user returns to that branch. `/compact` puts the folds whose messages are gone to sleep (changed in step 5 from "drops": `/tree` can return to before a compaction).
 - **Web UI:** pi sessions are in the same list with a harness label, and the session page works for them.
 - **Subagents:** not built. Removing billion-context also removes its `acp_delegate` tools (about 100 runs in December), so the user chooses a separate plugin before the switch.
 
@@ -189,8 +189,9 @@ subagent tools; importing billion-context's sessions; new web UI views.
 4. **done 2026-12-26** Folding for Codex: the second format in the engine and a reply loop for its stream. Covers joined rounds, a harness call beside ours, the round limit, usage, `[ACP]` lines, the text filter, nudges, failures, images and large results
    · two-way · blocked by: 2, 3 · verify: `node --test tests/pi-compress.test.ts tests/pi.test.ts tests/replay.test.ts`
    → Codex conversations are folded, 118/118 against a fake Codex server; Claude Code's recorded requests are unchanged; open: no live run, and how accurate the per-message sizes are, both for step 7
-5. Sessions: the project and settings from the labelled directory, resume, `/fork`, `/tree`, `/compact`, `--no-session`, summary requests unchanged, and only the automatic compaction cancelled. The harness is
+5. **done 2026-12-26** Sessions: the project and settings from the labelled directory, resume, `/fork`, `/tree`, `/compact`, `--no-session`, summary requests unchanged, and only the automatic compaction cancelled. The harness is
    stored with the session and shown by `mc sessions` and the page; older sessions count as Claude Code · one-way (`meta.json`) · blocked by: 4 · verify: `node --test tests/pi-sessions.test.ts tests/sessions.test.ts tests/session-commands.test.ts tests/ui.test.ts tests/ui-detail.test.ts`
+   → 127/127; folds survive a restart, `/fork`, `/tree` and a model switch; open: no live run, step 7 has it
 6. `mc on pi`, `mc off pi` and pi in `mc status`: the record, the refusal while billion-context is enabled (user or current project settings), a file pi has rewritten since, a missing helper extension · one-way
    · blocked by: 2 · verify: `node --test tests/connect-pi.test.ts tests/connect.test.ts tests/status.test.ts`
 7. Live acceptance on Codex with the user's login: a fold, a `decompress`, a `search_context`, a resumed session with the folds still in effect, and a `--print` run. It also measures which reasoning Codex reports as removed after a fold and after a nudge, and how accurate the per-message sizes are · two-way · blocked by: 5, 6 · verify: `node --test tests/live-pi.ts`

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { createConfig } from './config.ts';
 import { status } from './lifetime.ts';
+import { piHeaderId } from './store.ts';
 
 type Headers = Record<string, string | null>;
 interface Pi {
@@ -13,8 +14,25 @@ interface Pi {
     ui: { notify(message: string, level: 'error'): void };
   }) => void): void;
   on(event: 'before_provider_headers', handler: (event: { headers: Headers }, ctx: {
-    cwd: string; sessionManager: { getSessionId(): string };
+    cwd: string; sessionManager: { getSessionId(): string; getHeader(): { parentSession?: string } | null };
   }) => void): void;
+  on(event: 'session_before_compact', handler: (event: { reason: string }, ctx: {
+    model?: { provider: string };
+  }) => { cancel: true } | undefined): void;
+}
+
+export function parentReader() {
+  const cache = new Map<string, string | undefined>();
+  return (path: string) => {
+    if (!cache.has(path)) {
+      try { cache.set(path, piHeaderId(path)); } catch { cache.set(path, undefined); }
+    }
+    return cache.get(path);
+  };
+}
+
+export function beforeCompact(port: number, reason: string, provider?: string) {
+  if (port && provider === 'openai-codex' && reason === 'threshold') return { cancel: true } as const;
 }
 
 export default async function extension(pi: Pi) {
@@ -42,6 +60,7 @@ export default async function extension(pi: Pi) {
       : error instanceof Error ? error.message : 'Proxy startup failed.';
     notice = `milion-context: ${reason} Fix the problem and run /reload.`;
   }
+  const parentId = parentReader();
   const marker = randomUUID();
   const baseUrl = `http://127.0.0.1:${port}`;
   pi.registerProvider('openai-codex', { baseUrl, headers: { 'x-mc-provider': marker } });
@@ -53,11 +72,15 @@ export default async function extension(pi: Pi) {
     if (notice) ctx.ui.notify(notice, 'error');
     notice = undefined;
   });
+  pi.on('session_before_compact', ({ reason }, ctx) => beforeCompact(port, reason, ctx.model?.provider));
   pi.on('before_provider_headers', ({ headers }, ctx) => {
     // pi merges the actual provider's headers before this hook. A summary can use a different model than ctx.model.
     if (headers['x-mc-provider'] !== marker) return;
     headers['x-mc-provider'] = null;
     headers['x-mc-session'] = ctx.sessionManager.getSessionId();
     headers['x-mc-cwd'] = encodeURIComponent(ctx.cwd);
+    const path = ctx.sessionManager.getHeader()?.parentSession;
+    const parent = typeof path === 'string' && parentId(path);
+    if (parent) headers['x-mc-parent'] = parent;
   });
 }

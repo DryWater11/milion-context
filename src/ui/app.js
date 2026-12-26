@@ -82,7 +82,7 @@ export function poll(refresh) {
 
 /**
  * @typedef {{id: string, label?: string, model?: string, lastUse: number, damaged: boolean}} Agent
- * @typedef {Agent & {project: string, size: number, active: boolean, agents: Agent[]}} Session
+ * @typedef {Agent & {project: string, harness?: string, size: number, active: boolean, agents: Agent[]}} Session
  */
 
 /** @template {keyof HTMLElementTagNameMap} T @param {T} tag @param {string} [text] */
@@ -187,6 +187,7 @@ function sessions(section) {
     const used = new Date(item.lastUse).toLocaleString('en-US');
     const meta = element('div', `${item.model || 'Unknown model'} · Last used ${used}`);
     if (!('project' in item)) return [name, meta];
+    if (item.harness) name.append(element('small', item.harness));
     if (item.active) name.append(element('em', 'active now'));
     meta.append(` · ${size(item.size)}`);
     return [name, element('div', item.project), meta];

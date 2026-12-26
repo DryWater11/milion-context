@@ -129,6 +129,45 @@ function noTrace(data: string, id: string) {
 }
 
 describe('mc sessions', { concurrency: true }, () => {
+  test('harness identity separates saved and live sessions and both kinds of parent lookup', t => {
+    const { root: cwd, data, store } = setup(t);
+    const pi = (id: string) => openStore(id, undefined, { cwd, harness: 'pi' }, assert.fail, data);
+    const saved = snapshot(newSession());
+    saved.chain.depth = 8;
+    saved.chain.items = history.slice(0, 8).map((_, i) => String(i));
+    const claude = store('legacy'), live = pi('codex');
+    claude.save(saved);
+    live.save(saved);
+    assert.ok(!readFileSync(meta(dirname(claude.exportDir)), 'utf8').includes('"harness"'));
+    assert.equal(live.reuse({ cwd }, true), false);
+    assert.equal(claude.reuse({ cwd, harness: 'pi' }, false), false);
+    assert.throws(() => store('codex'), /Session identity mismatch/);
+    assert.throws(() => pi('legacy'), /Session identity mismatch/);
+    assert.throws(() => store('codex', cwd, 'worker'), /Session identity mismatch/);
+    store('early', cwd, 'worker').save(saved);
+    assert.throws(() => pi('early'), /Session identity mismatch/);
+    for (const [child, own, other] of [[pi('fork'), 'codex', 'legacy'], [store('copy'), 'legacy', 'codex']] as const) {
+      assert.ok(child.find(own));
+      assert.equal(child.find(other), undefined);
+      assert.equal([...child.parents()].length, 1);
+    }
+  });
+
+  test('sessions shows pi and preserves unfamiliar harness names without marking damage', async t => {
+    const { root: cwd, data, run, seed } = setup(t);
+    seed('legacy', ago(hour));
+    const save = (id: string, harness: string, label?: string) =>
+      openStore(id, undefined, { cwd, harness, label }, assert.fail, data).save(snapshot(newSession()));
+    save('codex', 'pi');
+    save('future', 'other-cli');
+    save('future', 'other-cli', 'new label');
+    const out = await run([]);
+    assert.match(out, /^codex .* {2}pi$/m);
+    assert.match(out, /^future .* {2}other-cli$/m);
+    assert.match(out, /^legacy .* {2}test-model {2}[\d.]+ [KMGT]?i?B$/m);
+    assert.doesNotMatch(out, /damaged/);
+  });
+
   test('lists this project from a subfolder or linked worktree, and all projects with directories', async t => {
     const { home, root, run, seed } = setup(t);
     const sub = join(root, 'src'), linked = join(home, 'linked'), git = join(root, '.git', 'worktrees', 'linked');

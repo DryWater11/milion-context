@@ -277,7 +277,15 @@ function snippet(text: string, frequency: Map<string, number>) {
 }
 
 // Lexical search shows coverage even with storage off; repeat hints require plan-aware ranking.
-export function search(archive: Archive, state: CompressionState, args: Record<string, unknown>, session: string) {
+export function search(archive: Archive, state: CompressionState, args: Record<string, unknown>, session: string, activeTree = false) {
+  // A different pi session was loaded from disk, where dormant branches and
+  // consumed children are both inactive. Only the latter have a live root.
+  if (activeTree) {
+    const all = new Map(state.blocks.map(b => [b.blockId, b]));
+    const visible = new Set(state.blocks.filter(b => b.active).map(b => b.blockId));
+    for (const id of visible) for (const child of all.get(id)?.directBlockIds ?? []) visible.add(child);
+    state = { ...state, blocks: state.blocks.filter(b => visible.has(b.blockId)) };
+  }
   const scope = session ? ` in session ${session}` : '';
   const query = args.query;
   if (typeof query !== 'string' || !query) return fail('[search_context FAILED: query is required]');

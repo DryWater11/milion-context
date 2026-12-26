@@ -9,7 +9,8 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 | CLI version and usage, `tests/cli.test.ts` | 2 | `npm test` | Node's built-in runner; no framework dependency |
 | Kernel smoke test, `tests/kernel.test.ts` | 1 | `npm test` | Needs the built `dist/` |
 | Forwarding, `tests/proxy.test.ts` | 18 | `npm test` | Local servers only |
-| Folding for Codex, `tests/pi-compress.test.ts` | 93 | `npm test` | Through the proxy with a fake Codex server (`tests/pi-codex.ts`), and the engine directly |
+| Folding for Codex, `tests/pi-compress.test.ts` | 96 | `npm test` | Through the proxy with a fake Codex server (`tests/pi-codex.ts`), and the engine directly |
+| pi sessions, `tests/pi-sessions.test.ts` | 27 | `npm test` | Through the proxy with a fake Codex server; some with the installed pi, skipped without it |
 | pi through the proxy, `tests/pi.test.ts` | 5 | `npm test` | The installed pi, temporary home, fake Codex server; skipped without pi |
 | `mc serve`, `tests/serve.test.ts` | 10 | `npm test` | Real CLI process, local servers |
 | Config, `tests/config.test.ts` | 13 | `npm test` | Temporary home; one test needs the right to create file links and is skipped without it |
@@ -20,8 +21,8 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 | Other tools and text filter, `tests/tools.test.ts`, `filter` | 9, 13 | `npm test` | The engine directly |
 | Request parts, `tests/requests.test.ts`, `budget`, `marks`, `receipts` | 11, 9, 9, 8 | `npm test` | The engine's modules |
 | Cache arithmetic, `tests/cache.test.ts` | 4 | `npm test` | Invented replies and folds |
-| `mc sessions` and expiry, `tests/session-commands.test.ts` | 11 | `npm test` | Real CLI beside a proxy, temporary home; searches the data folder for a deleted ID |
-| Session folders, `tests/sessions.test.ts` | 34 | `npm test` | Through the proxy, in a temporary folder |
+| `mc sessions` and expiry, `tests/session-commands.test.ts` | 19 | `npm test` | Real CLI beside a proxy, temporary home; searches the data folder for a deleted ID |
+| Session folders, `tests/sessions.test.ts` | 40 | `npm test` | Through the proxy, in a temporary folder |
 | Large-result storage, `tests/large-results.test.ts` | 13 | `npm test` | Through the proxy, switched on |
 | Image shrinking, `tests/images.test.ts` | 10 | `npm test` | Through the proxy, switched on |
 | Replay against billion-context, `tests/replay.test.ts` | 20 | `npm test` | Compares with recorded requests |
@@ -56,5 +57,5 @@ needs a row in [spec_differences.md](spec_differences.md) and a named entry in t
 
 1. Writing through a symbolic link (`mc config`, `mc on`) is not tested on the user's machine: Windows refuses to create file links there (`EPERM`).
 2. The 10-second limit of `mc start` is not tested.
-3. `tests/config.test.ts` can fail under load with `Cannot destructure property 'socket' of 'parser.deref(...)' as it is undefined.` (seen once, 2026-12-26; four runs after it passed). Likely cause: the two "stalled" tests mock `setTimeout` while Node's `fetch` has a timer running. Not fixed.
+3. `tests/config.test.ts` can fail under load with `Cannot destructure property 'socket' of 'parser.deref(...)' as it is undefined.` (seen twice, 2026-12-26; the runs after it passed). Likely cause: the two "stalled" tests mock `setTimeout` while Node's `fetch` has a timer running. Not fixed.
 4. Under heavy load `tests/config.test.ts` and `the page lists agent activity and deletes only by full ID, with confirmation for recent use` in `tests/session-commands.test.ts` failed once (2026-12-26, five other test and Claude Code runs beside them); the full run after it passed. The second got the project's folder name instead of its path. Cause not looked for.

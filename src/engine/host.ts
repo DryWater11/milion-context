@@ -1,5 +1,5 @@
 import {
-  activeBlocks, highestUsedIndex, createCore, defaultConfig, defaultCountTokens,
+  activeBlocks, highestUsedIndex, createContentStore, createCore, defaultConfig, defaultCountTokens,
   applyRetrieve, DEFAULT_CCR_CONFIG, noteRetrieval, storeCoveredOriginals,
   hideConsumedCompressCalls, parseCompressArgs, type CoreMessage,
 } from '#acp-kernel';
@@ -12,7 +12,7 @@ import { compacted, fingerprint, lateMarkers, markers } from './markers.ts';
 import { defaults, type Settings } from '../settings.ts';
 import { noOp, plainWarnings, receipt, recovery } from './receipt.ts';
 import { isOwnTool, type Protocol } from './inject.ts';
-import { adopt, compact, type history } from './adoption.ts';
+import { adopt, branch, compact, type history } from './adoption.ts';
 import { keepContent, newSession, snapshot, type Session, type Store } from './session.ts';
 
 export type Body = AnthropicRequestBody;
@@ -30,6 +30,7 @@ type Budget = Session['budget'];
 type Project = Awaited<ReturnType<typeof prepareImages>>;
 
 export interface Format<B> {
+  branching?: boolean;
   history(body: B): ReturnType<typeof history>;
   sent(budget: Budget, body: B, loop?: boolean): ReturnType<Budget['sent']>;
   decode(body: B, emitted: ReadonlySet<string>): {
@@ -83,14 +84,25 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       },
     });
     const saved = store ? store.current : sessions.get(key);
-    const affinity = store && (!saved || !lane) ? format.history(original) : undefined;
-    const match = store && !saved ? affinity?.match(store.parents()) : undefined;
+    const affinity = format.branching || (store && (!saved || !lane)) ? format.history(original) : undefined;
+    function inherit() {
+      if (!store || saved) return;
+      // A named fork can start before the parent's retained affinity window.
+      const parent = store.parentId && store.find(store.parentId);
+      if (parent) {
+        const wire = format.decode(original, parent.emitted);
+        if (wire.msgs.some(m => m.id in parent.state.messageRefs.byRaw)) return { parent, weak: false, wire };
+      }
+      return affinity?.match(store.parents());
+    }
+    const match = inherit();
     const seen = new Set<string>(), failures = new Set<string>();
     const emitted = saved?.emitted ?? match?.parent.emitted ?? new Set<string>();
-    const wire = format.decode(original, emitted);
+    const wire = match && 'wire' in match ? match.wire : format.decode(original, emitted);
     const { msgs, drop } = wire;
-    const previous = saved ?? (match ? adopt(msgs, match.parent, match.weak) : newSession());
-    const current = compact(previous, msgs, lane === undefined);
+    const previous = saved ?? (match ? adopt(msgs, match.parent, match.weak, format.branching) : newSession());
+    const current = format.branching ? branch(previous, msgs, affinity!)
+      : compact(previous, msgs, lane === undefined);
     if (current !== previous) {
       for (const [name, line] of lateMarkers) if (isOwnTool(name, largeResults, images)) current.emitted.add(fingerprint(line));
     }
@@ -148,7 +160,10 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     let send = format.sent(budget, body);
     wire.sentParts.excluded = budget.excludedIndices;
     const member = budget.member([...new Set(msgs.flatMap(m => m.toolCallId ? [m.toolCallId] : []))]);
-    const sampleId = current.analysis.observe({ ...turn, messages: metered(turn.messages) }, nudged);
+    // After branch navigation there is no matching prior bill. Use the new
+    // folded send for the chart, not the last branch or the raw history.
+    const tokenCount = format.branching && current !== previous ? send.outbound : turn.tokenCount;
+    const sampleId = current.analysis.observe({ ...turn, tokenCount, messages: metered(turn.messages) }, nudged);
     save();
 
     // billion-context store.ts executeRetrieve: delivery is the tool result itself, never a system message.
@@ -158,7 +173,11 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       const late = stale();
       if (!late) archive.retrieveCalls = (archive.retrieveCalls ?? 0) + 1;
       if (!ref) return { ok: false, text: '[acp_retrieve FAILED: ref (an mNNNNN id) is required]' };
-      const result = applyRetrieve({ ref, store: current.contentStore!, exportDir: store?.exportDir });
+      const stored = current.contentStore!;
+      const raw = stored.byRef[ref]?.rawId;
+      const hidden = format.branching && raw && !msgs.some(m => m.id === raw) &&
+        !activeBlocks(current.state).some(b => b.effectiveMessageIds.includes(raw));
+      const result = applyRetrieve({ ref, store: hidden ? createContentStore() : stored, exportDir: store?.exportDir });
       if (late && result.ok && result.export) {
         return { ok: false, text: '[acp_retrieve FAILED: result too large and history was compacted meanwhile.]' };
       }
@@ -188,7 +207,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       if (call.name === 'search_context') {
         const id = typeof args.conversation_id === 'string' ? args.conversation_id.trim() : '';
         const target = !id || id === key || id.toLowerCase() === 'current' ? current : store ? store.find(id) : sessions.get(id);
-        return target ? search(target.archive, target.state, args, target === current ? '' : id)
+        return target ? search(target.archive, target.state, args, target === current ? '' : id, format.branching && target !== current)
           : { ok: false, text: `[search_context FAILED: unknown session "${id}"]` };
       }
       const result = restore(current.archive, current.state, args, stale() ? undefined : store?.write ?? write, msgs, current.contentStore, largeResults);

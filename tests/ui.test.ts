@@ -371,6 +371,21 @@ test('Config keeps a draft through refresh and conflict, then saves and resets a
   assert.equal(config.resolve('', 'test').modelContextLimit, 256000);
 }));
 
+test('the sessions list and detail label pi and show unfamiliar harnesses as text', t => withBrowser(t, async tab => {
+  const root = tempRoot(t);
+  const { data } = mergedSession(root);
+  for (const harness of ['pi', '<b>future</b>']) {
+    openStore(harness === 'pi' ? 'codex' : 'future', undefined, { cwd: root, harness }, assert.fail, root).save(data);
+  }
+  const server = createProxy({ host: 'unused', destroy() {}, request() { assert.fail(); } }, () => {}, undefined, root);
+  t.after(() => server.shutdown());
+  await tab.open(new URL('/_mc/ui#sessions', await listen(server)).href);
+  await tab.wait(`document.querySelectorAll('main strong small').length === 2`);
+  assert.equal(await tab.evaluate(`[...document.querySelectorAll('main strong small')].map(n => n.textContent).sort().join(',')`), '<b>future</b>,pi');
+  await tab.evaluate(`location.hash = '#sessions/codex'`);
+  await tab.wait(`document.querySelector('main h1 small')?.textContent === 'pi'`);
+}));
+
 test('Sessions filters projects, shows labels as text and refuses deletion during a request', t => withBrowser(t, async tab => {
   const root = tempRoot(t), project = tempRoot(t), other = tempRoot(t);
   const held = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();

@@ -9,7 +9,8 @@ import { createAnalysis } from './status.ts';
 
 export function newSession(contentStore?: MessageContentStore) {
   const receipts = createReceipts();
-  return { archive: createArchive(), analysis: createAnalysis(), emitted: new Set<string>(), measuredAt: 0,
+  return { dormant: [] as ReturnType<typeof createInitialState>['blocks'], reasoningIds: new Set<string>(),
+    archive: createArchive(), analysis: createAnalysis(), emitted: new Set<string>(), measuredAt: 0,
     state: createInitialState(), ...(contentStore && { contentStore }),
     budget: createBudget(), mark: createMarks(), receipts, nudge: createNudge(receipts),
     held: false, chain: { depth: 0, prefix: '', tail: '', items: [] as string[] } };
@@ -30,7 +31,11 @@ export function keepContent(session: Session, store: MessageContentStore) {
 }
 
 export function snapshot(s: Session) {
-  return { state: s.state, archive: s.archive, emitted: [...s.emitted], measuredAt: s.measuredAt, held: s.held,
+  // Dormant pi blocks live outside the kernel view, but on disk they are
+  // ordinary inactive blocks. Only folded reasoning needs a type remembered.
+  const state = s.dormant.length ? { ...s.state, blocks: [...s.state.blocks, ...s.dormant] } : s.state;
+  const reasoningIds = s.reasoningIds.size ? [...new Set(state.blocks.flatMap(b => b.effectiveMessageIds.filter(id => s.reasoningIds.has(id))))] : [];
+  return { state, ...(reasoningIds.length && { reasoningIds }), archive: s.archive, emitted: [...s.emitted], measuredAt: s.measuredAt, held: s.held,
     chain: s.chain, budget: s.budget.save(), marks: s.mark.save(), receipts: s.receipts.save(), nudge: s.nudge.save(),
     analysis: s.analysis.save(), ...(s.contentStore && { contentStore: s.contentStore }) };
 }
@@ -42,7 +47,7 @@ const strings = (v: unknown) => Array.isArray(v) && v.every(item => typeof item 
 
 export function hydrate(data: Snapshot) {
   const { state, archive, emitted, measuredAt, held, chain, analysis, budget, marks, receipts, nudge, contentStore } = data;
-  if (!Array.isArray(state?.blocks) || state.blocks.some(b => typeof b?.blockId !== 'string' || !strings(b.effectiveMessageIds)) ||
+  if ((data.reasoningIds !== undefined && !strings(data.reasoningIds)) || !Array.isArray(state?.blocks) || state.blocks.some(b => typeof b?.blockId !== 'string' || !strings(b.effectiveMessageIds)) ||
       ![state.messageRefs?.byRaw, state.messageRefs?.byRef, state.tokenSnapshot, state.stats, state.nudge, archive?.blocks].every(record) ||
       (contentStore !== undefined && (contentStore?.version !== 1 || !record(contentStore.byRef) || !record(contentStore.byHash) ||
         Object.values(contentStore.byRef).some(e => typeof e?.rawId !== 'string' || typeof contentStore.byHash[e.hash] !== 'string'))) ||
@@ -58,7 +63,7 @@ export function hydrate(data: Snapshot) {
   s.receipts.restore(data.receipts);
   s.nudge.restore(data.nudge);
   s.analysis.restore(data.analysis);
-  return { ...s, state, archive, emitted: new Set(emitted.map(fingerprint)), measuredAt, held, chain };
+  return { ...s, reasoningIds: new Set(data.reasoningIds), state, archive, emitted: new Set(emitted.map(fingerprint)), measuredAt, held, chain };
 }
 
 export interface Candidate {
@@ -67,6 +72,7 @@ export interface Candidate {
 }
 
 export interface Store {
+  parentId?: string;
   current: Session | undefined;
   parents(): Iterable<Candidate>;
   find(id: string): Session | undefined;

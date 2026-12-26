@@ -1,6 +1,6 @@
 import { defaultCountTokens, renderVisibleRefs, summaryMessageId, type CompressionState } from '#acp-kernel';
 import {
-  coreToResponses, responsesToCore, type BiliMessage, type ResponseContentPart as Part, type ResponseInputItem as Item,
+  coreToResponses, type BiliMessage, type ResponseContentPart as Part, type ResponseInputItem as Item,
   type ResponsesRequestBody as Body,
 } from '#acp-kernel/wire';
 import { responseWire } from './budget.ts';
@@ -179,12 +179,14 @@ function paired(input: Item[]) {
 }
 
 export const responses: Format<Body> = {
-  history: body => historyResponses(responsesToCore(body).msgs),
+  branching: true,
+  history: body => historyResponses(responseWire(body).msgs),
   sent: (budget, body, loop) => budget.sent(body, loop),
   decode(original, emitted) {
     const input = stripResponses(typeof original.input === 'string' ? [{ type: 'message', role: 'user', content: original.input }] : original.input, emitted);
     const inbound = { ...original, input };
-    const { msgs, systemParts, droppedReasoning } = responseWire(inbound);
+    const counts = new Map<string, number>();
+    const { msgs, systemParts, droppedReasoning } = responseWire(inbound, counts);
     const leading = msgs[0]?.wireIndex ?? input.length;
     const byId = new Map<string, Group>(), untracked = new Map<number, Item>();
     const splitWithGaps: Group[] = [];
@@ -207,7 +209,6 @@ export const responses: Format<Body> = {
     const opening = msgs.find(m => m.role === 'user');
     if (opening) for (const m of byId.get(opening.id)!.originals.slice(1)) delete m.wireIndex;
     const sentParts: SentParts = new WeakMap();
-    let serial = 0;
     return {
       msgs, drop: new Set(), sentParts,
       count: budget => budget.count(inbound, msgs),
@@ -219,10 +220,9 @@ export const responses: Format<Body> = {
           const output = source ? [{ type: 'input_text', text }, { type: 'input_image', image_url: `data:${source.media_type};base64,${source.data}` }] : text;
           round.push({ type: 'function_call_output', call_id: call.id, output });
         }
-        const wire = responseWire({ input: round });
-        const added = wire.msgs.map(m => ({ ...m, id: `mc_loop_${serial++}` }));
-        register(round, added, wire.droppedReasoning);
-        return added;
+        const wire = responseWire({ input: round }, counts);
+        register(round, wire.msgs, wire.droppedReasoning);
+        return wire.msgs;
       },
       first(current, messages, { largeResults, images }, project, nudge) {
         const { common, source, developer } = inject(original, input, leading, largeResults, images);

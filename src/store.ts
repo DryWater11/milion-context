@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { hydrate, type Snapshot, type Store } from './engine/session.ts';
@@ -10,6 +10,28 @@ import type { Write } from './engine/restore.ts';
 export const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 export const validPrefix = (id: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(id);
 export const safe = (id: string) => validPrefix(id) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(id);
+
+// A pi --session path need not contain the session id. Bound the read even
+// for a corrupt JSONL file with no newline, and never parse the history.
+export function piHeaderId(path: string) {
+  if (!statSync(path).isFile()) return;
+  const fd = openSync(path, 'r');
+  try {
+    const bytes = Buffer.alloc(64 * 1024);
+    let end = 0;
+    while (end < bytes.length) {
+      const n = readSync(fd, bytes, end, Math.min(512, bytes.length - end), null);
+      const newline = bytes.subarray(end, end + n).indexOf(10);
+      if (!n || newline >= 0) {
+        const line = bytes.subarray(0, end + Math.max(0, newline));
+        const header = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line)) as { type?: unknown; id?: unknown };
+        if (header?.type === 'session' && typeof header.id === 'string' && safe(header.id)) return header.id;
+        return;
+      }
+      end += n;
+    }
+  } finally { closeSync(fd); }
+}
 
 function projectOf(body: Body) {
   const prompts = [body.system, ...body.messages.filter(m => m.role === 'system').map(m => m.content)];
@@ -78,6 +100,7 @@ export function atomic(path: string, body: string | Buffer, kind = 'meta', befor
 interface Meta {
   sessionId: string; agentId?: string; project: string; cwd: string; created: string; lastUsed: string; model: string;
   label?: string;
+  harness?: string;
   chain: Snapshot['chain'];
 }
 
@@ -117,6 +140,7 @@ export function metadata(folder: string): Meta {
     throw new Error('Invalid meta.json');
   }
   if (typeof m.label !== 'string') delete m.label;
+  if (typeof m.harness !== 'string') delete m.harness;
   return m;
 }
 
@@ -184,7 +208,8 @@ function folderCheck(folder: string, identity: ReturnType<typeof directory>) {
   };
 }
 
-type StoreRequest = Body | { cwd: string; model?: string; label?: string };
+type StoreRequest = Body | { cwd: string; model?: string; label?: string; harness?: string; parent?: string };
+const harnessOf = (body: StoreRequest) => 'messages' in body ? undefined : body.harness;
 function details(body: StoreRequest) {
   return 'messages' in body ? { ...projectOf(body), label: sessionLabel(body) } : { ...body, project: projectName(body.cwd) };
 }
@@ -194,6 +219,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
   if (!safe(sessionId) || (agentId !== undefined && !safe(agentId))) throw new Error('Invalid session or agent ID');
   const base = join(root, 'sessions');
   const { project, cwd, label: initialLabel } = details(body);
+  const harness = harnessOf(body);
   let folder = join(base, project, sessionId);
   try {
     const projects = directories(base);
@@ -201,15 +227,18 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
     const parent = locate(projects, sessionId);
     if (parent) folder = parent;
     if (agentId) {
+      if (parent && !inspect(parent).empty && metadata(parent).harness !== harness) throw new Error('Session identity mismatch');
       directory(join(folder, 'agents'));
       folder = join(folder, 'agents', agentId);
     }
     let identity = directory(folder);
     let present = folderCheck(folder, identity);
     const { empty, pending } = identity ? inspect(folder) : { empty: true, pending: [] };
+    // Claude Code can create the session folder through a subagent before its first main turn.
+    if (empty && identity && harness === 'pi' && directory(join(folder, 'agents'))) throw new Error('Session identity mismatch');
     const existing = !empty;
     const meta = existing ? metadata(folder) : undefined;
-    if (meta && (meta.sessionId !== sessionId || meta.agentId !== agentId)) throw new Error('Session identity mismatch');
+    if (meta && (meta.sessionId !== sessionId || meta.agentId !== agentId || meta.harness !== harness)) throw new Error('Session identity mismatch');
     const saved = existing ? load(folder) : undefined;
     const statePath = join(folder, 'state.json');
     let digest = saved?.digest, committed = saved?.raw;
@@ -257,12 +286,14 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
 
     return {
       current: saved?.session,
+      parentId: 'messages' in body ? undefined : body.parent,
       folderCheck: () => present,
       exportDir: resolve(folder, 'exports'),
       reuse(next, side) {
         try {
           if (!stillCurrent()) return false;
           checkState();
+          if (harnessOf(next) !== harness) return false;
           if (!side) {
             const info = details(next);
             label ??= info.label;
@@ -283,6 +314,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
             const info = inspect(path);
             if (info.empty) continue;
             const m = metadata(path);
+            if (m.harness !== harness) continue;
             // A kill between the two renames leaves the staged state beside
             // the old committed one. Its chain, not the newer meta, wins.
             if (info.pending.length) m.chain = load(path).session.chain;
@@ -306,7 +338,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
           }
           if (inspect(path).empty) return;
           const info = metadata(path);
-          if (info.sessionId !== session || info.agentId !== agent) return;
+          if (info.sessionId !== session || info.agentId !== agent || info.harness !== harness) return;
           return other(path);
         } catch (error) { warn(`Cannot read session ${id}: ${String(error)}`); }
       },
@@ -342,7 +374,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
           if (next === digest && lastMeta && lastMeta.label === label && Date.now() - Date.parse(lastMeta.lastUsed) < 60_000) return checkState();
           const info: Meta = { sessionId, agentId, project: parent ? basename(dirname(parent)) : project,
             cwd: workingDirectory, created, lastUsed: new Date().toISOString(), model,
-            label, chain: data.chain };
+            label, harness, chain: data.chain };
           if (next === digest) {
             atomic(metaPath, JSON.stringify(info, null, 2), 'meta', checkCommit);
             lastMeta = info;

@@ -18,7 +18,7 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 
 - The page is type-checked through JSDoc (`src/ui/tsconfig.json`).
 - `poll` in `src/ui/app.js` refreshes a view every 3 s: never while the tab is hidden, at once when it is shown again, never two requests at a time. A view stops it when the user leaves.
-- **Sessions.** `GET /_mc/api/sessions` lists them through the reader that `mc sessions` uses (`src/sessions.ts`). It yields between sessions, agents and every 32 files. Unlike the command, the page skips what it cannot read.
+- **Sessions.** `GET /_mc/api/sessions` lists them through the reader that `mc sessions` uses (`src/sessions.ts`). It yields between sessions, agents and every 32 files. Unlike the command, the page skips what it cannot read. Both show the harness.
 - **Delete.** `DELETE /_mc/api/sessions/<id>` takes the full ID only. 409 `active` while a request of it runs, always; 409 `recent` if used in the last hour, unless `?confirm=1`; 404 if gone.
 - **Session detail.** `GET /_mc/api/sessions/<id>[/<agent>]` gives the saved samples, folds and blocks; `?version=` with the last version gets 204 when nothing changed. `…/blocks/<block>/originals` gives a block's original messages as text, only on request.
 - **Folds and blocks.** A saved fold names the blocks it touched (`blockIds`), because a rewrite keeps the block's creation time, and the request that made it (`sampleId`), because requests of one session can overlap. Folds from before that are matched by time.
@@ -26,6 +26,7 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
   - Costs are in input tokens, never dollars. The cache write price is the average paid (1.25× for 5 minutes, 2× for an hour, from the reply); the read price depends on the model (`readPrice`: 0.1×, 0.05× or 0.025×) and must be checked when a new model comes out.
   - A fold's size is counted locally, so it is scaled by the measured ratio of real to local tokens (`budget.factor`).
   - Not shown: sessions and folds from before this was saved, and a fold no reply has used yet.
+  - Known limit: in pi, replies sent while a fold sleeps still count towards its payback.
 - **Sent context.** `src/engine/sent.ts` keeps the last body sent of the 20 most recently used sessions (an agent counts as one), in memory only. Every round replaces it, except those of `side_reply` and `compaction`. `GET …/sent/context` lists its entries, `…/sent/context/<index>?version=` gives one entry's text, or `gone` for an
   older version. Entries are made on the first read, in slices of 3 ms.
 - **Estimated sizes.** The chart shows what Claude reports; entries and blocks are counted locally, which is 1.6 to 1.7 times too low. The detail carries the session's measured ratio (`scale`, from `budget.factor`) and the page multiplies every local size by it. The ratio is 1 until two replies have been measured.

@@ -1,5 +1,5 @@
 import { BLOCKED_REF, createContentStore, highestUsedIndex, indexToRef, type CoreMessage } from '#acp-kernel';
-import { canonicalToolArgs, hashId, type AnthropicWireMessage } from '#acp-kernel/wire';
+import { canonicalToolArgs, hashId, type AnthropicWireMessage, type BiliMessage } from '#acp-kernel/wire';
 import { hydrate, keepContent, newSession, snapshot, type Candidate, type Session } from './session.ts';
 
 const canonical = (value: unknown) => canonicalToolArgs(typeof value === 'string' ? value : JSON.stringify(value ?? {}));
@@ -49,7 +49,7 @@ export function history(messages: AnthropicWireMessage[]) {
   return affinity(turns(messages), messages.some(m => m.role === 'user'));
 }
 
-export function historyResponses(messages: CoreMessage[]) {
+export function historyResponses(messages: BiliMessage[]) {
   const items = messages.map(m => hashId(JSON.stringify([m.role, m.contentType, m.toolName, m.id])));
   return affinity(items, messages.some(m => m.role === 'user'));
 }
@@ -85,7 +85,8 @@ function affinity(items: string[], hasUser: boolean) {
       if (parent) return { parent, weak };
     }
   }
-  return { chain, match };
+  const continues = (prior: Session['chain']) => !prior.depth || hashes[prior.depth - 1] === prior.tail;
+  return { chain, match, continues };
 }
 
 const floor = 'bili:ref-floor';
@@ -108,24 +109,33 @@ function inheritContent(session: Session, source: Session) {
 
 // fork-adoption.ts: a rewind can reactivate an absent block, but never an
 // expanded or consumed one. Carry tier descendants as inactive records.
-export function adopt(msgs: CoreMessage[], parent: Session, weak: boolean) {
+export function adopt(msgs: CoreMessage[], parent: Session, weak: boolean, branching = false) {
   const ids = new Set(msgs.map(m => m.id));
   const child = newSession(), state = child.state, source = parent.state;
   child.emitted = new Set(parent.emitted);
   const blocks = new Map(source.blocks.map(b => [b.blockId, b]));
-  const consumed = new Set(source.blocks.flatMap(b => b.directBlockIds));
-  const roots = source.blocks.filter(b => !b.expanded && !consumed.has(b.blockId) && b.effectiveMessageIds.length &&
-    b.effectiveMessageIds.every(id => ids.has(id)));
+  const eligible = source.blocks.filter(b => !b.expanded && (branching
+    ? complete(b.effectiveMessageIds, ids, parent.reasoningIds)
+    : b.effectiveMessageIds.length && b.effectiveMessageIds.every(id => ids.has(id))));
+  // An incomplete outer fold on another branch cannot consume a complete child.
+  const consumed = new Set((branching ? eligible : source.blocks).flatMap(b => b.directBlockIds));
+  const roots = eligible.filter(b => !consumed.has(b.blockId));
   const stack = roots.map(b => b.blockId), seen = new Set<string>();
   while (stack.length) {
     const id = stack.pop()!, block = blocks.get(id);
     if (!block || seen.has(id)) continue;
     seen.add(id);
     state.blocks.push({ ...structuredClone(block), active: !consumed.has(id) });
+    if (branching) for (const raw of block.effectiveMessageIds) {
+      // Reserve refs even for reasoning omitted by the child's model.
+      ids.add(raw);
+      if (parent.reasoningIds.has(raw)) child.reasoningIds.add(raw);
+    }
     stack.push(...block.directBlockIds);
     const content = parent.archive.blocks[id];
     if (content) child.archive.blocks[id] = structuredClone(content);
   }
+  if (branching) selectBranch(child, state.blocks.filter(b => b.active));
   for (const id of ids) {
     const ref = source.messageRefs.byRaw[id];
     if (!ref) continue;
@@ -148,6 +158,63 @@ export function adopt(msgs: CoreMessage[], parent: Session, weak: boolean) {
     if (source[key] !== undefined) Object.assign(state, { [key]: structuredClone(source[key]) });
   }
   return child;
+}
+
+// pi drops reasoning from other models. Require all other messages, including
+// at least one anchor: syncBlocks alone treats even a partial overlap as live.
+function complete(ids: string[], live: Set<string>, reasoning: Set<string>) {
+  let anchored = false;
+  for (const id of ids) {
+    if (reasoning.has(id)) continue;
+    if (!live.has(id)) return false;
+    anchored = true;
+  }
+  return anchored;
+}
+
+type Blocks = Session['state']['blocks'];
+
+function selectBranch(session: Session, roots: Blocks) {
+  const all = [...session.state.blocks, ...session.dormant];
+  const byId = new Map(all.map(b => [b.blockId, b]));
+  const selected = new Set<string>(), covered = new Set<string>();
+  roots.sort((a, b) => b.effectiveMessageIds.length - a.effectiveMessageIds.length || b.createdAt - a.createdAt ||
+    Number(b.blockId.slice(1)) - Number(a.blockId.slice(1)));
+  for (const b of roots) {
+    if (b.effectiveMessageIds.some(id => covered.has(id))) continue;
+    for (const id of b.effectiveMessageIds) covered.add(id);
+    selected.add(b.blockId);
+  }
+  // Descendants remain accessible to decompress/search, not competing roots.
+  for (const id of selected) for (const child of byId.get(id)?.directBlockIds ?? []) selected.add(child);
+  session.state.blocks = all.filter(b => selected.has(b.blockId));
+  session.dormant = all.filter(b => !selected.has(b.blockId)).map(b => ({ ...b, active: false }));
+}
+
+// pi can navigate back through *any* compaction. Project the entire request,
+// including the tool rounds, onto this branch. snapshot rejoins the ledger.
+export function branch(previous: Session, msgs: BiliMessage[], history: ReturnType<typeof historyResponses>) {
+  const changed = !history.continues(previous.chain);
+  const session = changed ? hydrate(structuredClone(snapshot(previous))) : previous;
+  // Every pi conversation here is a full branch (summaries bypass the
+  // engine). Even a prefix match can carry freshly normalized tool ids.
+  session.budget.resetMembership();
+  if (changed) session.budget.resetUsage();
+  const live = new Set(msgs.map(m => m.id));
+  for (const m of msgs) {
+    // The kernel also classifies opaque API calls as reasoning. Those are required.
+    if ((m.rawResponsesItem as { type?: string } | undefined)?.type === 'reasoning') session.reasoningIds.add(m.id);
+  }
+  // On an append (including retries), never reconsider dormant roots. The
+  // saved active bits and their child links survive a proxy restart.
+  let roots = session.state.blocks.filter(b => b.active);
+  if (changed) {
+    const eligible = session.state.blocks.filter(b => !b.expanded && complete(b.effectiveMessageIds, live, session.reasoningIds));
+    const consumed = new Set(eligible.flatMap(b => b.directBlockIds));
+    roots = eligible.filter(b => !consumed.has(b.blockId));
+  }
+  selectBranch(session, roots);
+  return session;
 }
 
 // session.ts detectUnannouncedHistoryRewrite / pruneRefsToLiveIds. Length

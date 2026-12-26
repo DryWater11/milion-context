@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { countMessageTokens, defaultCountTokens } from '#acp-kernel';
-import { anthropicToCore, extractSystem, responsesToCore, type AnthropicRequestBody, type ResponsesRequestBody } from '#acp-kernel/wire';
+import { anthropicToCore, extractSystem, hashId, responsesToCore, type AnthropicRequestBody, type ResponsesRequestBody } from '#acp-kernel/wire';
 
 // Pixel reserve from billion-context 0.1.219, src/image-tokens.ts. Only read headers, never decode pixels.
 export function dimensions(data: string): [number, number] | undefined {
@@ -79,10 +79,23 @@ export function responseImages(parts: unknown) {
 
 // The converter uses JSON for array results. Pixel costs are reserved separately;
 // base64 must not also count as text or trigger large-result storage.
-export function responseWire(body: ResponsesRequestBody) {
+export function responseWire(body: ResponsesRequestBody, counts = new Map<string, number>()) {
   const wire = responsesToCore(body);
   for (const m of wire.msgs) {
     const raw = m.rawResponsesItem as { encrypted_content?: string; content?: unknown; summary?: unknown } | undefined;
+    const item = Array.isArray(body.input) && m.wireIndex !== undefined ? body.input[m.wireIndex] : undefined;
+    // Recount duplicates across hidden rounds too. pi normalizes the call part
+    // on a model switch; the separate Responses item id can disappear entirely.
+    let base = m.id.replace(/^(h_[a-f0-9]{16})_\d+$/, '$1');
+    const callId = item?.call_id;
+    const paired = typeof callId === 'string';
+    if (paired) {
+      const call = callId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64).replace(/_+$/, '');
+      base += `:${hashId(call)}`;
+    }
+    const n = counts.get(base) ?? 0;
+    counts.set(base, n + 1);
+    m.id = n ? `${base}${paired ? ':' : '_'}${n}` : base;
     if (m.contentType === 'reasoning' && raw?.encrypted_content) {
       if (!reasoningText(raw)) {
         // Keep the converter's opaque id, not its hash as visible reasoning text.
@@ -336,6 +349,12 @@ export function createBudget() {
         sample = send.sample;
       }
       return send;
+    },
+    resetUsage() {
+      // The previous branch's bill is not an anchor for this branch.
+      measured = lastUsage = usageUpper = outbound = 0;
+      credited = stale = false;
+      sample = undefined;
     },
     // billion-context request-membership.ts: side_reply itself is not a
     // passthrough. When tool IDs exist, look for the latest remembered ID.
