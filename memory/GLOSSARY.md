@@ -20,6 +20,10 @@ _Avoid_: outer proxy, VPN
 billion-context's compression engine, `acp-kernel`, as copied into this repo.
 _Avoid_: core, ACP
 
+**Helper extension**:
+The small pi extension that wires pi to the **proxy**. It never folds anything.
+_Avoid_: plugin, adapter, client
+
 ## Compression
 
 **Session**:

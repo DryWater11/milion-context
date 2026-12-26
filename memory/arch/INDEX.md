@@ -17,7 +17,7 @@ stay true, the bugs that must not come back, and the tests.
 
 ## The layers
 
-**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI. The pi adapter (M4) is **planned**; only its direction and seams are decided.
+**Built:** the proxy server, the upstream client, the Claude Code adapter, the engine host, the session store, the settings editor and the web UI. The pi adapter (M4) is **planned**: [ADR 0005](../adr/0005-pi-through-the-proxy.md) and plan P5 in [spec_impl.md](../spec_impl.md).
 
 ```
 cli (mc)  ──► settings editor        web UI ──► /_mc/api/

@@ -1,6 +1,6 @@
 # milion-context — Implementation Status
 
-**Status:** genesis; milestones M0 and M1 are shipped; M2 is built (P3) and waits for the user's trial week; M3 is shipped (P4). Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
+**Status:** genesis; milestones M0 and M1 are shipped; M2 is built (P3) and waits for the user's trial week; M3 is shipped (P4); M4 is planned (P5). Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
 
 **Rules:** `/bookkeep` holds the record rules (plans, the 10-entry History, the detail file).
 
@@ -125,6 +125,66 @@ billion-context's sessions, changing Claude Code's own `cleanupPeriodDays`.
 open; M2 is not shipped before it.
 
 **Open questions.** None.
+
+### P5 — M4 pi on Codex
+
+**Goal.** pi's Codex conversations are compressed by the same proxy, kernel, settings and session folders as Claude Code's, and one command
+connects and disconnects pi.
+
+**Scope.** Milestone M4 in [roadmap.md](roadmap.md), decided in [ADR 0005](adr/0005-pi-through-the-proxy.md). Out of scope: other pi providers, which bypass the proxy; WebSocket;
+subagent tools; importing billion-context's sessions; new web UI views.
+
+**Decisions** (user, 2026-12-26)
+- **The same compression for pi** means the same kernel, prompt, tool descriptions, limits and nudges, checked by our own tests. Requests are not compared byte for byte
+  with billion-context's pi requests; [spec_differences.md](spec_differences.md) says so once this ships.
+- **The helper extension** is one file in this repo. It starts the proxy, sets the Codex address, labels each request with the session and working directory, and cancels compaction only when its
+  reason is `threshold`. `/compact` and the recovery after a "context too long" error stay. All folding is in the proxy.
+- **`mc on pi`, `mc off pi`** work for all projects: pi's project settings file is not private, so an entry there could reach git. They add and remove only our entry in `settings.json` of pi's
+  agent directory (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`). `mc status` reports pi too. Compression settings still differ per project and model.
+- **billion-context in pi:** `mc on pi` is refused while it is enabled in pi's settings, and says how to remove it. We never remove it.
+- **WebSocket is refused**, and pi falls back to HTTP.
+- **Failures:** as for Claude Code. A request stops with a clear error and never goes on uncompressed; when the proxy cannot start, Codex requests in pi fail.
+- **Compressed:** Codex conversations, `--print` and `--no-session` runs included. pi's own summary requests pass through unchanged. Runs with `--no-extensions` bypass the proxy.
+- **Session changes:** `/fork` inherits the folds. `/tree` keeps them, so they are back when the user returns to that branch. `/compact` drops the folds whose messages are gone.
+- **Web UI:** pi sessions are in the same list with a harness label, and the session page works for them.
+- **Subagents:** not built. Removing billion-context also removes its `acp_delegate` tools (about 100 runs in December), so the user chooses a separate plugin before the switch.
+
+**Facts, 2026-12-26** (pi 1.11.0, its docs and installed source; not tested live)
+- `registerProvider('openai-codex', { baseUrl })` changes only the address. pi appends `/codex/responses`; the default base is `https://chatgpt.com/backend-api`.
+- Over WebSocket pi can send only the new items. When the connection fails before a reply starts, it uses HTTP for the rest of the session.
+- Over HTTP the body is the full history, compressed with zstd. `session-id` and `prompt_cache_key` carry the session ID. Summary requests have no `prompt_cache_key`.
+- The system prompt is a leading `developer` item; later ones can change the prompt or the tools. Reasoning comes back as encrypted items.
+- `before_provider_headers` lets the extension add headers. `session_before_compact` names the reason: `manual`, `threshold` or `overflow`.
+- If an extension fails to load or a handler throws, pi reports it and goes on without it.
+- pi rewrites its own `settings.json`, so an exact restore by `mc off pi` will be rare; removing only our entry is the usual case.
+- The kernel converts this format: `responsesToCore` and `coreToResponses` in `vendor/acp-kernel/src/wire/responses.ts`.
+
+**Rules for every step**
+- The user's pi works on this repo through billion-context. Never edit `~/.pi`, and never copy its `auth.json`: a token refreshed in a copy can end the user's login. Unattended tests use a temporary agent
+  directory with an invented login and a fake Codex server. Live tests run the user's pi with `-ne -e <helper extension>`, which loads nothing else, and a proxy on its own port and data folder.
+- Our own request labels are removed before a request goes upstream.
+- Claude Code's requests stay byte for byte the same: `tests/replay.test.ts` passes unchanged.
+
+**Steps**
+1. Live probe, before anything is built on the facts above: a throwaway extension and local server between pi and Codex. It answers: does pi fall back to HTTP after a refused WebSocket; does Codex accept our
+   tools and prompt, a hidden round, and in the next request the reasoning items of that round without its call; which status makes pi show an error once, without retries; do summary and cache-warming
+   requests differ as described · two-way · blocked by: none · verify: the Facts above are corrected and each question has its answer there, with the pi version; no probe file is left in the repo
+2. Forwarding: the proxy sends Codex requests to the Codex address and everything else where it goes today, refuses WebSocket, reads zstd bodies and removes our labels. The helper extension starts the proxy,
+   sets the address and labels requests. Nothing is folded yet · one-way (the label names) · blocked by: 1 · verify: `node --test tests/pi.test.ts tests/proxy.test.ts`, where the installed pi completes a turn with a tool call against the fake server
+3. Split the format-specific parts out of the engine host (conversion, prompt and tool injection, cache marks, result records), with Claude Code as the only format · two-way · blocked by: none · verify: `node --test tests/replay.test.ts tests/compress.test.ts tests/requests.test.ts tests/marks.test.ts tests/tools.test.ts tests/sessions.test.ts`, with no change to those files or the fixtures
+4. Folding for Codex: the second format in the engine and a reply loop for its stream. Covers joined rounds, a harness call beside ours, the round limit, usage, `[ACP]` lines, the text filter, nudges, failures, images and large results
+   · two-way · blocked by: 2, 3 · verify: `node --test tests/pi-compress.test.ts tests/pi.test.ts tests/replay.test.ts`
+5. Sessions: the project and settings from the labelled directory, resume, `/fork`, `/tree`, `/compact`, `--no-session`, summary requests unchanged, and only the automatic compaction cancelled. The harness is
+   stored with the session and shown by `mc sessions` and the page; older sessions count as Claude Code · one-way (`meta.json`) · blocked by: 4 · verify: `node --test tests/pi-sessions.test.ts tests/sessions.test.ts tests/session-commands.test.ts tests/ui.test.ts tests/ui-detail.test.ts`
+6. `mc on pi`, `mc off pi` and pi in `mc status`: the record, the refusal while billion-context is enabled (user or current project settings), a file pi has rewritten since, a missing helper extension · one-way
+   · blocked by: 2 · verify: `node --test tests/connect-pi.test.ts tests/connect.test.ts tests/status.test.ts`
+7. Live acceptance on Codex with the user's login: a fold, a `decompress`, a `search_context`, a resumed session with the folds still in effect, and a `--print` run · two-way · blocked by: 5, 6 · verify: `node --test tests/live-pi.ts`
+8. The switch, by the user, after `/impl` has finished steps 1–7 and listed the subagent plugins that work without billion-context, with how each is installed: choose and try one, remove billion-context from pi, run `mc on pi`
+   · two-way · blocked by: 7 · verify: the user confirms a day of pi work with compression and subagents, and `mc status` shows pi connected without problems
+
+**Done when.** M4's acceptance criterion passes in step 7, `npm test`, `npm run typecheck` and `npm run lint` pass, and the user confirms step 8. `/impl` leaves step 8 open.
+
+**Open questions.** None for the user. If step 1 shows that Codex rejects hidden rounds or that pi does not fall back to HTTP, stop and return to `/grill`: ADR 0005 depends on both.
 
 ### Deferred
 
