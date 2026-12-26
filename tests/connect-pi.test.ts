@@ -170,6 +170,26 @@ describe('pi settings', () => {
     assert.ok(!existsSync(root));
   });
 
+  for (const name of ['billion-context-pi', 'billion-context-pi-subagents']) {
+    test(`pi compression conflict: ${name}`, t => {
+      const { file, agent, mc, root } = fixture(t);
+      const packages = [`npm:${name}`, `npm:${name}@1.2.3`, `git:github.com/owner/${name}.git@main`, `../${name}`, './bundle'];
+      put(file, { packages, extensions: [`node_modules/${name}/index.ts`] });
+      put(join(agent, 'bundle', 'extensions', name, 'index.ts'), '');
+      const folder = join(agent, 'extensions', name);
+      put(join(folder, 'index.ts'), '');
+      if (name === 'billion-context-pi-subagents') {
+        mc('on'); mc('off');
+        return;
+      }
+      const out = mc('on', 1);
+      for (const i of packages.keys()) assert.ok(out.includes(`${file}: packages[${i}]`), out);
+      assert.equal(out.match(/pi remove npm:billion-context-pi\./g)?.length, 2);
+      assert.ok(out.includes('extensions[0]') && out.includes(folder), out);
+      assert.ok(!existsSync(root));
+    });
+  }
+
   test('an untrusted project cannot hide a personal connection, and a delta can enable another', t => {
     const { file, project, mc, settings, root } = fixture(t);
     // Fresh agent: no trust decision has been made for this project.

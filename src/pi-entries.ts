@@ -5,7 +5,7 @@ import { object } from './config.ts';
 
 export const helper = join(import.meta.dirname, 'pi-extension.ts');
 export const pattern = (entry: string) => /^[!+-]|[*?]/.test(entry);
-export const billion = (entry: string) => /(?:^|[/:\\])billion-context(?:$|[./@#?\\]|-\d)/i.test(entry);
+export const billion = (entry: string) => /(?:^|[/:\\])billion-context(?:-pi)?(?:$|[./@#?\\]|-\d)/i.test(entry);
 
 function normalize(path: string) {
   if (process.platform === 'win32' && !path.includes('\\')) {
@@ -70,8 +70,9 @@ export function packages(file: string, data: Record<string, unknown>, project: b
     }
     // Sources can contain credentials. pi remove takes local paths relative to cwd, not the settings file.
     const path = npm !== undefined || /^(git:|(?:https?|ssh):\/\/)/i.test(source) ? undefined : localPath(file, source);
-    const label = npm === 'billion-context' ? 'npm:billion-context' : path ? '<absolute-path>' : '<source>';
+    const known = npm === 'billion-context' || npm === 'billion-context-pi';
+    const label = known ? `npm:${npm}` : path ? '<absolute-path>' : '<source>';
     const command = `pi remove ${label}${project ? ' --local' : ''}`;
-    return { path, source, enabled, entry, problem: `${entry}: billion-context; run ${command}.` };
+    return { path, source, enabled, entry, problem: `${entry}: ${known ? npm : 'billion-context'}; run ${command}.` };
   });
 }

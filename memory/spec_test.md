@@ -16,7 +16,7 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 | Config, `tests/config.test.ts` | 13 | `npm test` | Temporary home; one test needs the right to create file links and is skipped without it |
 | Proxy lifetime and logs, `tests/lifetime.test.ts` | 23 | `npm test` | Real background proxies, temporary home, free ports |
 | `mc on` and `mc off`, `tests/connect.test.ts` | 41 | `npm test` | Real CLI, temporary home; one test needs the right to create file links |
-| `mc on pi` and `mc off pi`, `tests/connect-pi.test.ts` | 27 | `npm test` | Real CLI, temporary home and agent directory; one test runs the installed pi |
+| `mc on pi` and `mc off pi`, `tests/connect-pi.test.ts` | 29 | `npm test` | Real CLI, temporary home and agent directory; one test runs the installed pi |
 | `mc status`, `tests/status.test.ts` | 41 | `npm test` | Real CLI, temporary home, real and fake proxies |
 | Compression, `tests/compress.test.ts` | 22 | `npm test` | Scripted fake model |
 | Other tools and text filter, `tests/tools.test.ts`, `filter` | 9, 13 | `npm test` | The engine directly |
