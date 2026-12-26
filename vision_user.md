@@ -14,3 +14,7 @@ essentials from billion context i want to keep:
 
 more features:
 - scoped config, i want a config file in a project that override the global one, and i can change some settings like max context window for different model in different project.
+
+
+## feedbacks
+

@@ -52,14 +52,16 @@ catalogue file has a row, a `**Where.**` head and the INDEX's sections in order.
 **Plans** (in `spec_impl.md` under `## Plans`)
 - Numbered with the tree's prefix (`P<n>`). Numbers only increase and are never reused.
 - Each states goal, scope (and out of scope), steps with a door label (one-way / two-way), done criteria, open questions.
-- Shipped: delete it and add a History entry. Dropped: delete it, History entry marked `dropped` with the reason.
-  Partly shipped: keep it, remove the finished steps (the rest keep their numbers: `/impl` and commits name them),
-  record what shipped.
+- While a plan is in progress it keeps every step with its full text and number. A recorded step is marked in place:
+  `**done YYYY-MM-DD**` after its number, and a last line `→ <headline result with numbers; open: <check> (<reason>)>`.
+  Its record is its detail entry; it gets no History entry.
+- Shipped (every step done): delete it and add one History entry for the whole plan. Dropped, also midway: delete it, one
+  History entry marked `dropped` with the reason and the steps that did ship.
 - `### Deferred` holds ideas with no plan yet, each with the evidence behind it.
 
 **History summary** (in `spec_impl.md` under `## History`)
 - Newest first, **at most 10 entries**; when an 11th lands, delete the oldest (the detail file keeps it).
-- Each step, post-step, supporting work, fix or release is one entry.
+- Each finished plan, post-step, supporting work, fix or release is one entry. A step of a plan never is.
 - A bold lead line, `**YYYY-MM-DD · P<n> · title**` or `**P<n> — title** (YYYY-MM-DD)` (keep the tree's
   existing style; a release may use `**Release — vX.Y.Z (YYYY-MM-DD)**`), then 1–4 compact bullets: what
   changed, why, the headline result with numbers. Any other bold line under `## History` is an audit error.
@@ -68,8 +70,12 @@ catalogue file has a row, a `**Where.**` head and the INDEX's sections in order.
   which stays last until the cap pushes it out.
 
 **Detail file** (`history/…`)
-- Same entries, same order, newest first, no retention limit, never deleted. Written with the summary entry.
-- Heading matches the summary: `## YYYY-MM-DD · P<n> · title` or `## P<n> — title (YYYY-MM-DD)`.
+- Newest first, no retention limit, never deleted. It holds every History entry, in the same order and written with it,
+  and one entry per plan step, written when the step is closed.
+- Heading matches the summary: `## YYYY-MM-DD · P<n> · title` or `## P<n> — title (YYYY-MM-DD)`. A step's names the step:
+  `P<n> step <k>`.
+- A finished plan's own entry says what the plan delivered as a whole, the final results and what stayed open, and points
+  to its steps' entries instead of repeating them.
 - Each entry: **Summary**, **Changes** (files, modules, scripts, data), **Decisions** (and where they differ
   from the plan), **Results** (commands, test counts, metrics), **Issues and follow-ups**.
 - Links inside a detail file are relative to `history/`. Fix them when copying text in from `spec_impl.md`.
@@ -81,12 +87,14 @@ catalogue file has a row, a `**Where.**` head and the INDEX's sections in order.
 ## close
 
 After a step has been verified (`/build-gate` passed, or the stated verification ran; when called by `/impl`, a
-check that could not run may be left **open**: the results bullet names it as `open: <check> (<reason>)`):
+check that could not run may be left **open**: the step's results name it as `open: <check> (<reason>)`):
 
 1. Write the detail entry first, from the conversation and the diff: every section filled, numbers copied from
    the actual output.
-2. Write the summary entry on top of `## History`. Trim to 10.
-3. Update the plan: delete it, or remove the finished steps.
+2. **A plan step, with other steps not done yet:** mark it done in the plan (Rules, Plans) and go on to 4. The History
+   summary does not change.
+3. **The plan's last step, or work outside a plan:** for a plan, write the plan's own detail entry above its steps' entries
+   and delete the plan. Then write the summary entry on top of `## History`. Trim to 10.
 4. List the files the change touches (`spec_layout.md` for any added/removed file; the feature family file for a
    changed contract, the mechanism topic file for a changed mechanism) and update them, keeping each catalogue's
    shape. Update `SPEC.md` rows for any file added to the tree.

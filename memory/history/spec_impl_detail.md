@@ -3,7 +3,7 @@
 The full record of every shipped or dropped entry in `../spec_impl.md`. Entries here are never deleted,
 even after they drop out of the 10-entry summary there.
 
-**Rules:** `/bookkeep` (same entries and order as `../spec_impl.md`; never deleted; sections Summary, Changes, Decisions, Results, Issues and follow-ups).
+**Rules:** `/bookkeep` (every entry of `../spec_impl.md` in the same order, plus one per plan step; never deleted; sections Summary, Changes, Decisions, Results, Issues and follow-ups).
 
 ## Entries
 

@@ -37,6 +37,9 @@ Wait for the answers, recompute the frontier, ask the next round. While grilling
 - **Doors.** Label each decision **one-way** (public API, file format, published package, data migration,
   anything users or other repos depend on) or **two-way** (internal, easily reverted). One-way doors get the
   hardest questions.
+- **Not a question: how the plan gets built.** Grilling settles what to build. Which implement skill or variant runs the plan,
+  and who writes or reviews the code, is settled by `.hourglass/workflow.md` and the command the user types. Never ask about it,
+  compare the options or recommend one, in a round or in the closing message.
 - **Interfaces.** When a decision sets an interface, a dependency or a test seam, read [design.md](design.md): ask
   whether removing a layer would eliminate complexity or just move it into the callers, and for a one-way door
   compare two genuinely different interfaces before recommending one.
@@ -74,4 +77,5 @@ path through every layer it touches that can be verified on its own, with prefac
 change (a rename across the codebase) goes expand, migrate in batches, contract instead. The plan is the only
 tracker: no ticket files or second backlog. For a newly created `GLOSSARY.md` or `adr/`: add its row to `SPEC.md`,
 and for the glossary a line in `CLAUDE.md`'s Specs section: "Use the terms in `memory/GLOSSARY.md`."
-Do not implement: the user reviews and commits the plan first, then runs `/impl P<n>`.
+Do not implement: the user reviews and commits the plan first, then runs `/impl P<n>`. Asked to commit the plan and
+start it too, run the implement skill the user named, or `/impl` if they named none.

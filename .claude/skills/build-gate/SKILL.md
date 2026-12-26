@@ -1,6 +1,6 @@
 ---
 name: build-gate
-description: "Sub-skill of /impl: build every target and run every test suite of milion-context on every machine and config before a step is recorded, and produce the results bullet for the History entry. Use when a step's code is finished, before /bookkeep close, or when asked to run the full build or test gate."
+description: "Sub-skill of /impl: build every target and run every test suite of milion-context on every machine and config before a step is recorded, and produce the results bullet for the step's record. Use when a step's code is finished, before /bookkeep close, or when asked to run the full build or test gate."
 metadata:
   template: hg-init/build-gate
   template-version: 5
@@ -45,12 +45,12 @@ makes those remote checks **open** too. A check that runs and fails is not a gap
    ```
    Done when each reports 0 findings at the configured rule set. A finding is fixed, or suppressed at its line with
    the reason next to it; the rule set is changed only with the user.
-4. **Compare** the counts with the previous History entry. A drop in the number of checks, or a new warning, is a
+4. **Compare** the counts with the newest results in the detail file. A drop in the number of checks, or a new warning, is a
    finding to explain, not to ignore.
 
 ## Report
 
-One bullet, ready for the History entry:
+One bullet, ready for the step's record:
 
 ```
 typecheck 0 errors; lint 0 findings; tests <passed>/<total>, 0 failures; kernel tests <passed>/<total>
