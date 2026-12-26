@@ -1,11 +1,11 @@
-# pi — how pi's Codex requests reach the proxy
+# pi — how pi's Codex requests reach the proxy and are folded
 
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
-**Where.** `src/pi-extension.ts` (the helper extension, runs inside pi), `src/pi.ts` (reads labels and bodies in the proxy), `forwardCodex` in `src/proxy.ts`.
+**Where.** `src/pi-extension.ts` (the helper extension, runs inside pi), `src/pi.ts` (reads labels and bodies in the proxy), `forwardCodex` in `src/proxy.ts`, `src/engine/responses.ts` (the Codex format), `src/codex-loop.ts` (joins the rounds).
 Why pi uses the proxy: [ADR 0005](../adr/0005-pi-through-the-proxy.md). Facts about pi and Codex: plan P5 in [spec_impl.md](../spec_impl.md).
 
-**Built so far:** forwarding only. Nothing from pi is folded yet, and there is no `mc on pi`.
+**Built so far:** forwarding and folding, tested against a fake Codex server only. Resume, forks and `/compact` are step 5 of P5, `mc on pi` is step 6.
 
 ## Design
 
@@ -17,12 +17,29 @@ Why pi uses the proxy: [ADR 0005](../adr/0005-pi-through-the-proxy.md). Facts ab
 - **WebSocket** is refused with 426, and pi falls back to HTTP.
 - **Conversations** have a `prompt_cache_key`; they are decoded from zstd and sent as plain JSON. **Summary requests** have neither that nor `session-id`, and keep their bytes.
 
+## Folding
+
+The engine, prompt, tools and limits are those of [compression.md](compression.md). Different for Codex:
+
+- **Our prompt** goes into the leading developer item, our tools into the leading `additional_tools` item, or else into top-level `tools`. Later declarations never change them, because that would lose the prompt cache.
+- **Rendering an item.** It goes out in its original form only when all its parts are visible and unchanged apart from the kernel's tag. In every other case it is built from the kernel's view alone, and loses ids,
+  annotations and part structure.
+- **Untracked items** (tool declarations, `configuration_update`) keep their place; those inside a folded range follow its summary.
+- **Rounds.** After 10 rounds the reply ends as `completed`: `incomplete` makes pi compact and send the request again. Everything visible after a harness call is held until our `[ACP]` lines are out, so pi gets items in Codex's order.
+- **The terminal event ends a reply**, not the end of the connection. A last event without its blank line counts, incomplete JSON does not.
+- **Encrypted reasoning** is counted at a quarter token per character until usage arrives; then the unexplained input is shared among the reasoning items of that request. The shares are kept in memory for 20 sessions,
+  so after a restart the estimate is used until the next reply. Requests with encrypted reasoning do not train the image rate or the text ratio.
+- **Removed reasoning.** Codex reports reasoning it left out in `input_transformations`. Those items count as 0 tokens and give a fold no saving. From GPT-6.2 on it removes reasoning that follows an edit of
+  earlier input (`prefix_mismatch`, from pi's source), and a fold is such an edit. How much a fold loses this way is not measured yet.
+
 ## Invariants
 
+- Text the kernel removed never goes to Codex, and text it kept goes out exactly once, in the kernel's order. A test folds every single part of a sample history, and many ranges, to check this.
 - Codex credentials go only to a proxy that has just confirmed that it handles pi. Until then the address is port 0, where nothing can listen, so requests fail and never go to Codex directly.
 - A Codex request without valid labels, or with a body that cannot be read, is refused with 409 and never forwarded.
 - Our error texts avoid `500`, `502`, `timeout` and `prompt is too long`: pi reads them as a reason to retry or to compact.
 - Other providers never receive our labels.
+- When our code fails, the request stops: 409 before the reply starts, a `response.failed` after. It is never sent unfolded.
 
 ## Traps
 
@@ -30,8 +47,11 @@ Why pi uses the proxy: [ADR 0005](../adr/0005-pi-through-the-proxy.md). Facts ab
 - **A proxy from before M4** sends `/codex/responses` to Anthropic, token included. That is why `/_mc/status` says `pi`.
 - **pi sends requests to 127.0.0.1 through `HTTP_PROXY`** unless `NO_PROXY` covers it, so the extension adds it. pi's child processes inherit that.
 - **After `/reload`, models from `--models` keep the old address**: pi refreshes only the selected one. `session_start` updates the others.
+- **Rebuilding a changed item from its original** sent removed text again, twice: a partly folded opening message, and a clipped answer with inline `<think>` text. Hence the rendering rule above.
+- **The kernel protects every part that shares the opening message's `wireIndex`**, so only its first part keeps one.
+- **pi decides retries from the error text.** A lost connection to Codex names its error code, so pi may retry that one, as it would without the proxy.
 
 ## Tests
 
 `tests/pi.test.ts` runs the installed pi with a temporary agent directory, an invented login, a fake Codex server and a guard that blocks every other connection. It is skipped when
-pi is not installed. `tests/proxy.test.ts` covers the refusals.
+pi is not installed. `tests/proxy.test.ts` covers the refusals, `tests/pi-compress.test.ts` the folding.

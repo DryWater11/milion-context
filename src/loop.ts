@@ -14,19 +14,38 @@ export interface Exchange {
   write: (text: string) => Promise<void>;
 }
 
-const frame = (event: Event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+export const frame = (event: { type: string; [key: string]: unknown }) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
-async function* sse(reply: IncomingMessage) {
+export async function* sse<T = Event>(reply: IncomingMessage, allowDone = false, onDone?: () => void) {
   const decoder = new TextDecoder();
   let pending = '';
+  const boundary = allowDone ? /((?:\r\n|\r(?!\n)|\n){2})/ : /(\r?\n\r?\n)/;
+  function parse(raw: string, separator = '\n\n') {
+    const data = raw.split(allowDone ? /\r\n?|\n/ : /\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+    if (allowDone && data === '[DONE]') return;
+    return { raw: raw + separator, event: data ? JSON.parse(data) as T : null };
+  }
+  let afterCR = false;
   for await (const chunk of reply) {
-    pending += decoder.decode(chunk as Buffer, { stream: true });
-    const events = pending.split(/\r?\n\r?\n/);
+    const text = decoder.decode(chunk as Buffer, { stream: true });
+    if (!text) continue;
+    pending += afterCR && text.startsWith('\n') ? text.slice(1) : text;
+    const events = pending.split(boundary);
     pending = events.pop()!;
-    for (const raw of events) {
-      const data = raw.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
-      yield { raw: `${raw}\n\n`, event: data ? JSON.parse(data) as Event : null };
+    // A bare CR terminates a Codex event immediately, even on an open socket.
+    afterCR = !pending && !!events.at(-1)?.endsWith('\r');
+    for (let i = 0; i < events.length; i += 2) {
+      const parsed = parse(events[i]!, allowDone ? events[i + 1] : undefined);
+      if (!parsed) {
+        onDone?.();
+        return;
+      }
+      yield parsed;
     }
+  }
+  if (allowDone && pending) {
+    const last = parse(pending + decoder.decode());
+    if (last) yield last;
   }
 }
 
@@ -200,7 +219,7 @@ export async function relayMessage({ turn, send }: Omit<Exchange, 'write'>, firs
   }
 }
 
-async function text(reply: IncomingMessage) {
+export async function text(reply: IncomingMessage) {
   const chunks: Buffer[] = [];
   for await (const chunk of reply) chunks.push(chunk as Buffer);
   return Buffer.concat(chunks).toString();

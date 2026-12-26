@@ -184,11 +184,16 @@ function folderCheck(folder: string, identity: ReturnType<typeof directory>) {
   };
 }
 
-export function openStore(sessionId: string, agentId: string | undefined, body: Body, warn: (message: string) => void,
-  root = dataRoot, side = false): Store & { reuse(body: Body, side: boolean): boolean; folderCheck(): () => boolean } {
+type StoreRequest = Body | { cwd: string; model?: string; label?: string };
+function details(body: StoreRequest) {
+  return 'messages' in body ? { ...projectOf(body), label: sessionLabel(body) } : { ...body, project: projectName(body.cwd) };
+}
+
+export function openStore(sessionId: string, agentId: string | undefined, body: StoreRequest, warn: (message: string) => void,
+  root = dataRoot, side = false): Store & { reuse(body: StoreRequest, side: boolean): boolean; folderCheck(): () => boolean } {
   if (!safe(sessionId) || (agentId !== undefined && !safe(agentId))) throw new Error('Invalid session or agent ID');
   const base = join(root, 'sessions');
-  const { project, cwd } = projectOf(body);
+  const { project, cwd, label: initialLabel } = details(body);
   let folder = join(base, project, sessionId);
   try {
     const projects = directories(base);
@@ -218,7 +223,7 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
     }
     const created = meta?.created ?? new Date().toISOString();
     let lastMeta = meta;
-    let label = meta?.label ?? (side ? undefined : sessionLabel(body));
+    let label = meta?.label ?? (side ? undefined : initialLabel);
     let model = String(body.model ?? ''), workingDirectory = cwd || meta?.cwd || '';
     // A failed save or deletion retires this entire group of overlapping
     // requests. Late replies must never publish its in-memory changes.
@@ -259,9 +264,10 @@ export function openStore(sessionId: string, agentId: string | undefined, body: 
           if (!stillCurrent()) return false;
           checkState();
           if (!side) {
-            label ??= sessionLabel(next);
+            const info = details(next);
+            label ??= info.label;
             model = String(next.model ?? '');
-            workingDirectory = projectOf(next).cwd || workingDirectory;
+            workingDirectory = info.cwd || workingDirectory;
           }
           return true;
         } catch (error) {

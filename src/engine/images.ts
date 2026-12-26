@@ -1,7 +1,7 @@
 // Anthropic path ported from billion-context 0.1.219 image-rescale.ts.
 import { createHash } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
-import type { AnthropicWireMessage, BiliMessage } from '#acp-kernel/wire';
+import { parseDataUrl, type AnthropicWireMessage, type BiliMessage, type ResponsesRequestBody, type ResponseInputItem, type ResponseContentPart } from '#acp-kernel/wire';
 import type { CompressionState } from '#acp-kernel';
 import { dimensions } from './budget.ts';
 import { images } from './restore.ts';
@@ -118,6 +118,48 @@ export async function prepareImages(messages: AnthropicWireMessage[], disconnect
     const copy = copies.get(raw);
     if (!copy) return [m];
     return [{ ...m, rawAnthropicBlock: copy.block }, { id: `acp_imgnote_${m.id}`, role: m.role, contentType: 'text', text: copy.note(ref) }];
+  });
+}
+
+// Only notes produced by projection may accompany a rewritten result.
+export const resizeNotes = new WeakSet<ResponseContentPart>();
+
+export async function prepareResponseImages(input: ResponsesRequestBody['input'], disconnected: () => boolean) {
+  const copies = new Map<ResponseContentPart, NonNullable<Awaited<Pending>>>();
+  if (typeof input === 'string') return;
+  for (const item of input) {
+    const parts = item.type === 'function_call_output' || item.type === 'custom_tool_call_output' ? item.output
+      : item.role === 'user' ? item.content : undefined;
+    if (!Array.isArray(parts)) continue;
+    for (const part of parts as ResponseContentPart[]) {
+      if (part.type !== 'input_image' || typeof part.image_url !== 'string') continue;
+      const data = parseDataUrl(part.image_url);
+      if (!data || restored(parts as Part[], data.base64)) continue;
+      const pending = resize(data.mediaType, data.base64);
+      if (!pending) continue;
+      const small = await pending;
+      await setImmediate();
+      if (disconnected()) return;
+      if (small) copies.set(part, small);
+    }
+  }
+  return (view: BiliMessage[], refs: Record<string, string>) => view.map(m => {
+    const raw = m.rawResponsesItem as ResponseInputItem | undefined;
+    const ref = refs[m.id];
+    if (!raw || !ref || m.toolName === 'acp_read_original_image') return m;
+    const field = raw.type === 'function_call_output' || raw.type === 'custom_tool_call_output' ? 'output' : 'content';
+    const parts = m.rawResponseImagePart ? [m.rawResponseImagePart] : raw[field];
+    if (!Array.isArray(parts)) return m;
+    const projected = (parts as ResponseContentPart[]).flatMap(part => {
+      if (part.type !== 'input_image' || typeof part.image_url !== 'string') return [part];
+      const copy = copies.get(part);
+      if (!copy) return [part];
+      const image_url = part.image_url.slice(0, part.image_url.indexOf(',') + 1) + copy.data;
+      const note = { type: 'input_text', text: copy.note(ref) };
+      resizeNotes.add(note);
+      return [{ ...part, image_url }, note];
+    });
+    return projected.length === parts.length ? m : { ...m, rawResponsesItem: { ...raw, [field]: projected } };
   });
 }
 

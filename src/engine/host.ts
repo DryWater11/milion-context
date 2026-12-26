@@ -3,7 +3,7 @@ import {
   applyRetrieve, DEFAULT_CCR_CONFIG, noteRetrieval, storeCoveredOriginals,
   hideConsumedCompressCalls, parseCompressArgs, type CoreMessage,
 } from '#acp-kernel';
-import type { AnthropicRequestBody, BiliMessage } from '#acp-kernel/wire';
+import type { AnthropicRequestBody, ResponsesRequestBody, BiliMessage } from '#acp-kernel/wire';
 import { anthropic } from './anthropic.ts';
 import { prepareImages, readOriginal } from './images.ts';
 import { status } from './status.ts';
@@ -16,7 +16,11 @@ import { adopt, compact, type history } from './adoption.ts';
 import { keepContent, newSession, snapshot, type Session, type Store } from './session.ts';
 
 export type Body = AnthropicRequestBody;
-export type SentParts = WeakMap<object, { block: string; summary: string } | { ref: string }>;
+export type CodexBody = ResponsesRequestBody;
+export type SentParts = WeakMap<object, { block: string; summary: string } | { ref: string }> & {
+  excluded?: ReadonlySet<number>;
+  update?: (indices: ReadonlySet<number>) => void;
+};
 export interface Block { type: string; [key: string]: unknown }
 export interface OwnCall { id: string; name: string; json: string }
 
@@ -60,6 +64,9 @@ function signature({ call }: Outcome) {
 export function createEngine(write: Write = () => { throw new Error('No export writer'); }) {
   const core = createCore({ timestamps: true });
   const sessions = new Map<string, ReturnType<typeof newSession>>();
+  // The store reopens between requests. Keep only recent wire measurements in
+  // memory; a restart or an unfamiliar snapshot falls back to estimates.
+  const thinking = new Map<string, { at: number; shares: NonNullable<Budget['thinking']> }>();
 
   /** One harness request: its first upstream body, then one more for each round of our own tool calls. */
   function beginWith<B>(format: Format<B>, key: string, original: B, store?: Store, lane?: 'side_reply' | 'compaction',
@@ -95,19 +102,30 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       if (store && !stale()) store.save(snapshot(current));
     };
     const { budget, nudge, receipts } = current;
+    const last = thinking.get(key);
+    if (store && last?.at === current.measuredAt) budget.thinking = last.shares;
     let records: CoreMessage[] = [];
     const injections = new Map<string, CoreMessage>();
     const content = () => largeResults ? current.contentStore : undefined;
 
+    // Kernel views can be tagged copies. Meter them from this turn's current
+    // reasoning projection, keeping the original text for replay and restores.
+    const reasoning = new Map(msgs.filter(m => m.rawResponsesItem && m.contentType === 'reasoning').map(m => [m.id, m]));
+    const metered = (messages: CoreMessage[]) => budget.forCompression(messages, reasoning);
     function fold(first: boolean) {
       const count = first ? wire.count(budget) : { tokenCount: budget.baseline() };
       const turn = core.processTurn({
-        messages: msgs, state: current.state, config, renderTags: 'text-only',
+        messages: metered(msgs), state: current.state, config, renderTags: 'text-only',
         ...count, contentStore: content(),
       });
       if (largeResults && !stale()) keepContent(current, turn.contentStore);
       current.state = turn.state;
-      return { ...turn, messages: turn.messages.filter(m => !drop.has(m.id)), tokenCount: count.tokenCount };
+      const messages = turn.messages.filter(m => !drop.has(m.id));
+      if (reasoning.size) for (const [i, m] of messages.entries()) {
+        const original = reasoning.get(m.id);
+        if (original && budget.isRemoved(original)) messages[i] = original;
+      }
+      return { ...turn, messages, tokenCount: count.tokenCount };
     }
 
     // billion-context session.ts: roll back only the two delivery stamps, not
@@ -128,8 +146,9 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       protocol => nudge.decide(protocol, turn, config, current.held, images));
     const { body, nudged } = outgoing;
     let send = format.sent(budget, body);
+    wire.sentParts.excluded = budget.excludedIndices;
     const member = budget.member([...new Set(msgs.flatMap(m => m.toolCallId ? [m.toolCallId] : []))]);
-    const sampleId = current.analysis.observe(turn, nudged);
+    const sampleId = current.analysis.observe({ ...turn, messages: metered(turn.messages) }, nudged);
     save();
 
     // billion-context store.ts executeRetrieve: delivery is the tool result itself, never a system message.
@@ -163,7 +182,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       }
       if (largeResults && call.name === 'acp_retrieve') return retrieve(args);
       if (call.name === 'acp_status') return status(args, {
-        core, config, state: current.state, view, msgs, billed: budget.status(), overhead: outgoing.overhead, analysis: current.analysis,
+        core, config, state: current.state, view: metered(view), msgs: metered(msgs), billed: budget.status(), overhead: outgoing.overhead, analysis: current.analysis,
         measuredAt: current.measuredAt || undefined, ...current.archive, contentStore: content(), ...receipts.breaker(),
       });
       if (call.name === 'search_context') {
@@ -186,7 +205,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
       const parsed = parseCompressArgs(call.json, { callId: call.id });
       const { ranges } = parsed;
       const visible = view;
-      const hint = (retry = false) => recovery(core, config, visible, msgs, current.state, budget.status(), retry, content());
+      const hint = (retry = false) => recovery(core, config, metered(visible), metered(msgs), current.state, budget.status(), retry, content());
       if (!ranges.length) return { ok: false, text: receipts.parse(parsed.diagnostics, hint) };
       const reversed: string[] = [];
       for (const r of ranges) {
@@ -196,7 +215,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
         }
       }
       const before = current.state;
-      const applied = core.applyCompression({ ranges, messages: msgs, state: before, config });
+      const applied = core.applyCompression({ ranges, messages: metered(msgs), state: before, config });
       const { state, result } = applied;
       result.warnings = plainWarnings(result.warnings);
       if (!result.blocksCreated) {
@@ -272,13 +291,24 @@ export function createEngine(write: Write = () => { throw new Error('No export w
         }
         const next = outgoing.next([...view, ...records]);
         send = format.sent(budget, next, true);
+        wire.sentParts.excluded = budget.excludedIndices;
         return next;
       },
-      usage(tokens: number, usage: Record<string, unknown> = {}) {
+      usage(tokens: number, usage: Record<string, unknown> = {}, transformations?: unknown) {
         current.held = false; // A successful reply need not report usage.
         // A side reply or a foreign history would look like a fold or an expired cache.
         if (member && !lane) current.analysis.reply(usage, sampleId);
-        if (member && budget.usage(tokens, send)) current.measuredAt = Date.now();
+        if (member && budget.usage(tokens, send, transformations)) {
+          if (reasoning.size) budget.refreshThinking(msgs);
+          const excluded = budget.excludedIndices;
+          if (excluded) wire.sentParts.update?.(excluded);
+          if (tokens > 0) current.measuredAt = Date.now();
+          if (store && !stale()) {
+            thinking.delete(key);
+            if (budget.thinking) thinking.set(key, { at: current.measuredAt, shares: budget.thinking });
+            if (thinking.size > 20) thinking.delete(thinking.keys().next().value!);
+          }
+        }
       },
       blocks: () => activeBlocks(current.state).length,
     };

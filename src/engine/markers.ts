@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AnthropicWireMessage } from '#acp-kernel/wire';
+import type { AnthropicWireMessage, ResponseInputItem, ResponseContentPart } from '#acp-kernel/wire';
 import type { OwnCall } from './host.ts';
 
 const icons = new Map([['compress', '📦'], ['decompress', '📤'], ['search_context', '🔍'], ['acp_status', '📊'], ['acp_retrieve', '📦'], ['acp_read_original_image', '📦']]);
@@ -35,9 +35,9 @@ export function fingerprint(marker: string) {
   return marker.startsWith('\n') ? `${marker.length}:${createHash('sha256').update(marker).digest('hex')}` : marker;
 }
 
-export function strip(messages: readonly AnthropicWireMessage[], emitted: ReadonlySet<string>): AnthropicWireMessage[] {
+function cleaner(emitted: ReadonlySet<string>) {
   const lengths = new Set([...emitted].map(key => parseInt(key, 10)));
-  function clean(text: string) {
+  return function clean(text: string) {
     if (!emitted.size || !text.includes('[ACP]')) return text;
     // The harness may trim either edge newline. Pad for matching only, and
     // copy surviving slices from the original so adjacent prose is untouched.
@@ -56,7 +56,23 @@ export function strip(messages: readonly AnthropicWireMessage[], emitted: Readon
     }
     // Keep an empty slot as a space like billion-context marker/engine.ts, so refs don't shift.
     return from ? result + text.slice(from) || ' ' : text;
-  }
+  };
+}
+
+export function stripResponses(items: ResponseInputItem[], emitted: ReadonlySet<string>) {
+  const clean = cleaner(emitted);
+  return items.map(item => {
+    if (item.role !== 'assistant') return item;
+    if (typeof item.content === 'string') return { ...item, content: clean(item.content) };
+    if (!Array.isArray(item.content)) return item;
+    const content = (item.content as ResponseContentPart[]).map(part => part.type === 'output_text' && typeof part.text === 'string'
+      ? { ...part, text: clean(part.text) } : part);
+    return { ...item, content };
+  });
+}
+
+export function strip(messages: readonly AnthropicWireMessage[], emitted: ReadonlySet<string>): AnthropicWireMessage[] {
+  const clean = cleaner(emitted);
   return messages.map(message => {
     if (message.role !== 'assistant') return message;
     const { content } = message;

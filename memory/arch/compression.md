@@ -2,7 +2,7 @@
 
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
-**Where.** `src/engine/host.ts` (the engine host), `src/engine/anthropic.ts` (the Anthropic format), `src/loop.ts` (joins upstream rounds into one reply),
+**Where.** `src/engine/host.ts` (the engine host), `src/engine/anthropic.ts` (the Anthropic format), `src/engine/responses.ts` (the Codex format), `src/loop.ts` and `src/codex-loop.ts` (join upstream rounds into one reply),
 `src/claude-code.ts` (which requests take part), `converse` in `src/proxy.ts`. Settings: [config.md](config.md). Which requests are
 compressed: [claude-code.md](claude-code.md). Beside the host in `src/engine/`: `inject.ts` (prompt, tools, nudges), `budget.ts` (context size), `marks.ts`
 (cache marks), `receipt.ts` (what the model reads after a `compress`, and the breaker), `restore.ts` (`decompress`, search),
@@ -12,7 +12,7 @@ state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists
 ## Design
 
 - **The host knows no wire format.** A `Format` (in `host.ts`) turns a request into kernel messages and back, and adds the prompt, tools, cache marks, nudge and round records.
-  `anthropic.ts` is the only one so far; Codex is step 4 of P5. `budget.ts`, `images.ts` and `sent.ts` still read Anthropic messages themselves.
+  `anthropic.ts` serves Claude Code, `responses.ts` serves pi. `budget.ts`, `images.ts` and `sent.ts` have a branch for each. The rest of this page describes Claude Code; what differs for Codex is in [pi.md](pi.md).
 - The harness always sends its full history. Each request is folded again from that history and the session's state; the harness never
   sees a fold.
 - State is kept per session ID, plus the agent ID for a subagent, in a folder: see "Session folders".

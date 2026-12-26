@@ -46,13 +46,21 @@ function turns(messages: AnthropicWireMessage[]) {
 // prefix-affinity.ts: whole-chain equality for strong matches. Only a capped
 // tail is retained for diagnosing drift. The store orders ties newest first.
 export function history(messages: AnthropicWireMessage[]) {
-  const items = turns(messages);
+  return affinity(turns(messages), messages.some(m => m.role === 'user'));
+}
+
+export function historyResponses(messages: CoreMessage[]) {
+  const items = messages.map(m => hashId(JSON.stringify([m.role, m.contentType, m.toolName, m.id])));
+  return affinity(items, messages.some(m => m.role === 'user'));
+}
+
+function affinity(items: string[], hasUser: boolean) {
   let tail = '';
   const hashes = items.map(item => (tail = hashId(tail + item)));
   const window = items.slice(-128);
   const chain = { depth: items.length, prefix: hashes[items.length - window.length - 1] ?? '', tail, items: window };
   function match(parents: Iterable<Candidate>) {
-    if (items.length < 8 || !messages.some(m => m.role === 'user')) return;
+    if (items.length < 8 || !hasUser) return;
     const matches: { candidate: Candidate; length: number; weak: boolean }[] = [];
     for (const candidate of parents) {
       const { depth, tail, prefix, items: retained } = candidate.chain;

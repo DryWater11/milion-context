@@ -168,7 +168,15 @@ export function images(state: CompressionState, msgs: BiliMessage[]) {
   for (const m of msgs) {
     const ref = state.messageRefs.byRaw[m.id];
     const raw = m.rawAnthropicBlock as { type: string; content?: unknown } | undefined;
-    if (!ref || !raw) continue;
+    if (!ref) continue;
+    const item = m.rawResponsesItem as { output?: unknown; content?: unknown } | undefined;
+    const inputs = m.rawResponseImagePart ? [m.rawResponseImagePart] : item?.output ?? item?.content;
+    if (Array.isArray(inputs)) for (const part of inputs as { type: string; image_url?: string }[]) {
+      if (part.type !== 'input_image' || !part.image_url) continue;
+      const data = parseDataUrl(part.image_url);
+      if (data) result.push({ ref, ...data });
+    }
+    if (!raw) continue;
     const parts: unknown[] = raw.type === 'tool_result' && Array.isArray(raw.content) ? raw.content : [raw];
     for (const part of parts) {
       const b = part as { type: string; source?: { type: string; data?: unknown; media_type?: unknown; url?: unknown } };

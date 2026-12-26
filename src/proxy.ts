@@ -1,12 +1,15 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { control, loadPage, reserved } from './control.ts';
-import { codexBody, labels } from './pi.ts';
+import { codexBody, labels, piSession } from './pi.ts';
+import { responses } from './engine/responses.ts';
+import { prepareResponseImages } from './engine/images.ts';
+import { codexLoop } from './codex-loop.ts';
 import { route, uncompressible } from './claude-code.ts';
 import { dataRoot, openStore, requestDirectory, safe } from './store.ts';
 import { sentContexts } from './engine/sent.ts';
 import { scheduleExpiry } from './sessions.ts';
 import { defaults, type Settings } from './settings.ts';
-import { createEngine, type Body, type Turn } from './engine/host.ts';
+import { createEngine, type Body, type CodexBody, type Turn } from './engine/host.ts';
 import { relayMessage, relayStream } from './loop.ts';
 import { forwardedHeaders, maxHeaderSize, requestTarget, type Upstream } from './upstream.ts';
 
@@ -81,10 +84,12 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     let bytesOut = 0;
     let outgoing: ReturnType<Upstream['request']> | undefined;
     let reply: IncomingMessage | undefined;
+    let finishedReply: IncomingMessage | undefined;
     let failed = false;
     let completed = false;
     let release: (() => void) | undefined;
     let stopped = false;
+    let codexFailure: ((message: string) => string) | undefined;
     let engaged: { rounds: number; blocks: number } | undefined;
 
     function cancel() {
@@ -94,6 +99,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
 
     function fail(error: Pick<NodeJS.ErrnoException, 'code'>) {
       if (completed || failed || res.destroyed || res.writableEnded) return;
+      if (isCodex && engaged) return stop(new Error(`Codex connection failed: ${error.code ?? 'stream interrupted'}`));
       failed = true;
       cancel();
       if (res.headersSent) return res.destroy();
@@ -116,10 +122,12 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       if (completed || failed || res.destroyed || res.writableEnded) return;
       stopped = true;
       cancel();
-      const message = `milion-context stopped this request: ${error instanceof Error ? error.message : String(error)}`;
-      warn(message);
+      const reason = `milion-context stopped this request: ${error instanceof Error ? error.message : String(error)}`;
+      warn(reason);
+      const message = isCodex ? reason.replace(/500|502|timeout|prompt is too long/gi, '[redacted]') : reason;
       // After a 400, Claude Code 2.1.354 tries a dozen variants of the request with features removed.
       if (!res.headersSent) return answer(409, 'invalid_request_error', message, ['x-should-retry', 'false']);
+      if (codexFailure) return res.end(codexFailure(message));
       res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } })}\n\n`);
     }
 
@@ -184,15 +192,15 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       return false;
     }
 
-    let capture: ((body: Body) => void) | undefined;
+    let capture: ((body: Body | CodexBody) => void) | undefined;
 
     /** One upstream request of a conversation. It never settles once the exchange is over. */
-    function send(body: Body) {
+    function send(body: Body | CodexBody) {
       engaged!.rounds++;
       return new Promise<IncomingMessage>((resolve) => {
         if (completed) return;
-        outgoing = upstream.request(req, (response) => { if (accept(response)) resolve(response); },
-          Buffer.from(JSON.stringify(body)), true);
+        outgoing = destination!.request(req, (response) => { if (accept(response)) resolve(response); },
+          Buffer.from(JSON.stringify(body)), true, isCodex);
         outgoing.on('error', fail);
         capture?.(body);
       });
@@ -213,15 +221,21 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       });
     }
 
-    async function converse(key: string, session: string, agent?: string) {
+    async function converse(key: string, session: string, agent?: string, cwd?: string) {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
       const raw = Buffer.concat(chunks);
-      let turn: Turn;
-      let body: Body;
+      let claude: Turn | undefined;
+      let turn;
       try {
-        body = JSON.parse(raw.toString()) as Body;
-        const reason = uncompressible(body);
+        const decoded = isCodex ? codexBody(raw, req.headers) : undefined;
+        if (decoded?.summary) {
+          if (!completed && !res.destroyed) open(decoded.bytes);
+          return;
+        }
+        const pi = decoded?.body;
+        const body = pi ? undefined : JSON.parse(raw.toString()) as Body;
+        const reason = body && uncompressible(body);
         if (reason) {
           warnOnce(`Forwarded unchanged: ${reason}`);
           open(raw);
@@ -231,7 +245,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
         // Share the state and its commit cursor, never the upstream exchange.
         // Keep the two unvalidated header values distinct until openStore checks them.
         const id = JSON.stringify([session, agent]);
-        const lane = requestClass === 'side_reply' || requestClass === 'compaction' ? requestClass : undefined;
+        const lane = !pi && (requestClass === 'side_reply' || requestClass === 'compaction') ? requestClass : undefined;
         // Keep request order across /compact without holding a live store over an await.
         const disconnected = () => completed || res.destroyed || req.socket.destroyed;
         const previous = preparing.get(id);
@@ -242,22 +256,25 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
           if (previous) await previous;
           if (disconnected()) return;
           if (typeof config === 'function') {
-            const cwd = requestDirectory(session, agent, body, root);
-            if (!cwd) warnOnce('No working directory; using global config only.');
-            settings = config(cwd, String(body.model ?? ''));
+            const directory = cwd ?? requestDirectory(session, agent, body!, root);
+            if (!directory) warnOnce('No working directory; using global config only.');
+            settings = config(directory, String((pi ?? body!).model ?? ''));
           } else settings = { ...defaults, ...config };
-          if (settings.images) project = await engine.prepareImages(body.messages, disconnected);
+          if (settings.images) project = pi ? await prepareResponseImages(pi.input, disconnected) : await engine.prepareImages(body!.messages, disconnected);
         } finally {
           ready.resolve();
           if (preparing.get(id) === ready.promise) preparing.delete(id);
         }
         if (disconnected()) return;
         const live = active.get(id);
-        const entry = live?.store.reuse(body, !!lane) ? live : { store: openStore(session, agent, body, warn, root, !!lane), users: 0 };
-        turn = engine.begin(key, body, entry.store, lane, project, settings);
+        const info = pi ? piSession(pi, cwd!) : body!;
+        const entry = live?.store.reuse(info, !!lane) ? live : { store: openStore(session, agent, info, warn, root, !!lane), users: 0 };
+        turn = pi ? engine.beginWith(responses, key, pi, entry.store, lane, project, settings)
+          : (claude = engine.begin(key, body!, entry.store, lane, project, settings));
+        const { sentParts } = turn;
         if (!lane) {
           const current = entry.store.folderCheck();
-          capture = body => sent.save(key, current, body, turn.sentParts, engaged!.rounds === 1);
+          capture = body => sent.save(key, current, body, sentParts, engaged!.rounds === 1);
         }
         active.set(id, entry);
         entry.users++;
@@ -275,20 +292,32 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
         return stop(new Error('upstream encoded a reply although asked not to'));
       }
       try {
-        if (first.headers['content-type']?.startsWith('text/event-stream')) {
+        if (!claude || first.headers['content-type']?.startsWith('text/event-stream')) {
           res.sendDate = false;
-          res.writeHead(200, first.statusMessage, forwardedHeaders(first, undefined, ['content-length']));
-          res.flushHeaders();
-          await relayStream({ turn, send, write }, first);
+          const start = () => res.writeHead(200, first.statusMessage, forwardedHeaders(first, undefined, ['content-length']));
+          if (claude) {
+            start().flushHeaders();
+            await relayStream({ turn: claude, send, write }, first);
+          } else {
+            const onTerminal = () => {
+              // Iterator cleanup after a terminal event or [DONE] can itself cause ECONNRESET.
+              finishedReply = reply;
+              for (const stream of [reply, outgoing]) stream?.off('error', fail).on('error', () => {});
+            };
+            await codexLoop({ turn, send, onTerminal, onFailure: render => { codexFailure = render; }, write: text => {
+              if (!res.headersSent && !res.destroyed) start();
+              return write(text);
+            } }, first);
+          }
           res.end();
         } else {
-          const { status, body: message } = await relayMessage({ turn, send }, first);
+          const { status, body: message } = await relayMessage({ turn: claude, send }, first);
           if (!completed && !failed) sendJson(status, message, [
             ...forwardedHeaders(reply!, undefined, ['content-length', 'content-type', 'content-encoding']), 'Content-Type', 'application/json']);
         }
         engaged.blocks = turn.blocks();
       } catch (error) {
-        if (reply?.destroyed && !reply.complete) fail(error as NodeJS.ErrnoException);
+        if (reply?.destroyed && !reply.complete && reply !== finishedReply) fail(error as NodeJS.ErrnoException);
         else stop(error);
       }
     }
@@ -296,12 +325,10 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     async function forwardCodex() {
       if (req.headers.upgrade?.toLowerCase() === 'websocket') return answer(426, 'invalid_request_error', 'Use HTTP for Codex');
       if (!codex) throw new Error('No Codex upstream configured');
-      sessions.set(req, labels(req.headers).session);
+      const { session, cwd } = labels(req.headers);
+      sessions.set(req, session);
       if (req.headers.expect) res.writeContinue();
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(chunk as Buffer);
-      const { bytes, summary } = codexBody(Buffer.concat(chunks), req.headers);
-      if (!completed && !res.destroyed) open(bytes, !summary);
+      await converse(session, session, undefined, cwd);
     }
 
     if (isCodex) {

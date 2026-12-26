@@ -9,7 +9,11 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
-import type { Completion } from '../src/proxy.ts';
+import { createProxy, type Completion } from '../src/proxy.ts';
+import { maxRounds } from '../src/loop.ts';
+import { createUpstream } from '../src/upstream.ts';
+import { call, codex, message, model, reasoning, stream, type Body } from './pi-codex.ts';
+import { listen as bind } from './replay-driver.ts';
 import { safe } from '../src/store.ts';
 import { tempRoot } from './temp.ts';
 
@@ -19,7 +23,6 @@ const version = existsSync(current) ? readFileSync(current, 'utf8').trim() : und
 const pi = join(install, 'releases', version ?? '', 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js');
 const options = { skip: version === undefined && 'pi is not installed', timeout: 30000 };
 const src = join(import.meta.dirname, '..', 'src');
-const model = 'gpt-6.3-astra';
 
 async function listen(t: TestContext, handler: http.RequestListener, connected?: () => void) {
   const server = http.createServer(handler).listen(0, '127.0.0.1');
@@ -84,7 +87,7 @@ function setup(t: TestContext, trap?: number) {
   const rpc = [pi, '--offline', '-ne', '-e', join(src, 'pi-extension.ts'), '--no-mcp', '-ns', '-nc', '-np',
     '--no-themes', '-na', '--no-session', '--mode', 'rpc', '--provider', 'openai-codex', '--tools', 'read'];
 
-  async function turn(port: number, summaryPort?: number) {
+  async function turn(port: number, summaryPort?: number, followUp?: string) {
     configure(port);
     const router = join(home, 'router.ts');
     if (summaryPort) {
@@ -111,6 +114,11 @@ function setup(t: TestContext, trap?: number) {
         if (event.method === 'notify' && typeof event.message === 'string') notices.push(event.message);
         if (event.type === 'message_end' && typeof event.message === 'object' && event.message.role === 'assistant') answers.push(event.message);
         if (event.type === 'agent_settled') {
+          if (followUp) {
+            proc.child.stdin.write(JSON.stringify({ type: 'prompt', message: followUp }) + '\n');
+            followUp = undefined;
+            continue;
+          }
           if (!summaryPort) return { notices, answers };
           proc.child.stdin.write(JSON.stringify({ type: 'compact' }) + '\n');
         }
@@ -125,36 +133,42 @@ function setup(t: TestContext, trap?: number) {
   return { run, turn, rpc, configure, home, cwd };
 }
 
-function reply(res: http.ServerResponse, read: boolean) {
-  res.writeHead(200, { 'content-type': 'text/event-stream' });
-  let sequence = 0;
-  function emit(type: string, fields: object) {
-    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence++, ...fields })}\n\n`);
+const read = (id: number, path = 'sample.txt') => call(String(id), 'read', { path });
+
+test('installed pi keeps the fold on the next prompt and displays the round-limited reply', options, async t => {
+  const { turn, cwd, home } = setup(t);
+  writeFileSync(join(cwd, 'sample.txt'), 'old inventory '.repeat(2400));
+  writeFileSync(join(cwd, 'recent.txt'), 'recent stock '.repeat(2400));
+  const fold = { content: 'm00002–m00003 Inventory\nThe assistant read sample.txt and found the old records for the inventory.' };
+  const fake = codex((res, body, n) => {
+    const items = n <= 5 ? [read(n, n === 1 ? 'sample.txt' : 'recent.txt')]
+      : n === 6 ? [reasoning('fold'), message('before', 'Checking.'), call('hidden', 'compress', fold)]
+      : n === 7 ? [message('after', 'FOLD_OK')]
+      : n <= 7 + maxRounds ? [message(String(n), `Checking ${n}.`), call(String(n), 'search_context', { query: 'absent' })]
+      : [message('extra', 'Too many rounds')];
+    stream(items)(res, body, n);
+  });
+  const port = await listen(t, fake.handler);
+  const upstream = createUpstream(new URL(`http://127.0.0.1:${port}`));
+  const proxy = createProxy(upstream, () => {}, undefined, home, {}, undefined, upstream);
+  t.after(() => { proxy.close(); proxy.closeAllConnections(); upstream.destroy(); });
+  const { answers, notices } = await turn(Number((await bind(proxy)).port), undefined, 'Check again.');
+  assert.deepEqual(notices, []);
+  assert.equal(answers.length, 7, answers.map(a => a.errorMessage ?? a.stopReason).join(', '));
+  assert.match(JSON.stringify(answers[5]!.content), /Checking\..*📦 \[ACP\] Compressed.*FOLD_OK/s);
+  assert.equal(fake.seen.length, 7 + maxRounds);
+  assert.match(JSON.stringify(fake.seen[5]!.input), /old inventory/);
+  for (const request of fake.seen.slice(6, 8)) {
+    const history = JSON.stringify(request.input.slice(request.input.findIndex(item => item.role === 'user')));
+    assert.match(history, /old records/);
+    assert.doesNotMatch(history, /old inventory|📦 \[ACP\] Compressed/);
   }
-  const response = { id: read ? 'resp_1' : 'resp_2', object: 'response', model, status: 'in_progress', output: [] };
-  emit('response.created', { response });
-  const item = read ? { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'read', arguments: '' }
-    : { type: 'message', id: 'msg_2', role: 'assistant', content: [] };
-  const index = { output_index: 0, item_id: item.id };
-  emit('response.output_item.added', { output_index: 0, item: { ...item, status: 'in_progress' } });
-  const args = JSON.stringify({ path: 'sample.txt' });
-  const part = { type: 'output_text', annotations: [], text: 'READ_OK' };
-  if (read) {
-    emit('response.function_call_arguments.delta', { ...index, delta: args });
-    emit('response.function_call_arguments.done', { ...index, name: 'read', arguments: args });
-  } else {
-    const at = { ...index, content_index: 0 };
-    emit('response.content_part.added', { ...at, part: { ...part, text: '' } });
-    emit('response.output_text.delta', { ...at, delta: part.text });
-    emit('response.output_text.done', { ...at, text: part.text });
-    emit('response.content_part.done', { ...at, part });
-  }
-  const done = { ...item, status: 'completed', ...(read ? { arguments: args } : { content: [part] }) };
-  emit('response.output_item.done', { output_index: 0, item: done });
-  const usage = { input_tokens: 20, output_tokens: 10, total_tokens: 30, input_tokens_details: { cached_tokens: 0 } };
-  emit('response.completed', { response: { ...response, status: 'completed', output: [done], usage } });
-  res.end();
-}
+  const next = JSON.stringify(fake.seen[7]!.input);
+  assert.match(next, /encrypted_fold.*Checking\..*FOLD_OK.*Check again\./s);
+  assert.doesNotMatch(next, /call_hidden/);
+  assert.equal(answers[6]!.stopReason, 'stop', answers[6]!.errorMessage);
+  assert.ok(JSON.stringify(answers[6]!.content).includes(`Checking ${7 + maxRounds}.`));
+});
 
 test('pi falls back from WebSocket and completes a real read through the proxy', options, async t => {
   let connections = 0;
@@ -164,7 +178,7 @@ test('pi falls back from WebSocket and completes a real read through the proxy',
   const port = await listen(t, (req, res) => {
     void text(req).then(body => {
       requests.push({ url: req.url, headers: req.headers, body });
-      reply(res, requests.length === 1);
+      stream([requests.length === 1 ? read(1) : message('2', 'READ_OK')])(res, JSON.parse(body) as Body, requests.length);
     }, () => res.destroy());
   });
   const base = `http://127.0.0.1:${port}`;

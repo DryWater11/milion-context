@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · P5 step 4 · Folding for Codex
+
+- **Summary:** pi's Codex conversations are folded like Claude Code's: the model gets our tools, compresses its history, and pi sees one normal reply.
+- **Changes:** new `src/engine/responses.ts`, `src/codex-loop.ts`, `tests/pi-compress.test.ts`, `tests/pi-codex.ts`; the helpers in `src/engine/`, `src/loop.ts`, `src/pi.ts`, `src/proxy.ts`, `src/store.ts`, `tests/pi.test.ts`, `tests/proxy.test.ts`; [pi.md](../arch/pi.md), [compression.md](../arch/compression.md), [INDEX.md](../arch/INDEX.md), [spec_layout.md](../spec_layout.md), [spec_test.md](../spec_test.md).
+- **Decisions:** a changed item is built only from the kernel's view, never from its original (approved by the user after two defects that sent removed text). The round limit ends a reply as `completed`. Reasoning sizes are kept in memory, so the saved format is unchanged.
+- **Results:** the step's tests 118/118. typecheck 0 errors; lint 0 findings; tests 479/481, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** 13 review rounds. The last full round had one finding; the user then ended the rounds, and the review of that fix alone is clean. Not run live. Requests with encrypted reasoning do not calibrate the token estimates, so step 7 must measure how accurate per-message sizes are for pi. From GPT-6.2 on Codex may drop the reasoning after a fold; step 7 measures that too. Two images in one tool result share one ref, and only the first original can be read back (also for Claude Code). Found on the way, not fixed: Claude Code's large tool results that contain an image are never replaced by the `[acp-stored]` placeholder.
+
 ## 2026-12-26 · P5 step 3 · Splitting the format out of the engine host
 
 - **Summary:** the engine host no longer knows the Anthropic format. Claude Code's requests are unchanged.

@@ -11,6 +11,7 @@ import { buffer } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { gzipSync, zstdCompressSync } from 'node:zlib';
+import { tempRoot } from './temp.ts';
 import { createProxy, type Completion } from '../src/proxy.ts';
 import { createUpstream } from '../src/upstream.ts';
 
@@ -35,7 +36,7 @@ async function setup(t: TestContext, base: URL, proxy?: URL, codexBase?: URL) {
   const server = createProxy(upstream, info => {
     logs.push(info);
     completed.resolve();
-  }, undefined, undefined, undefined, undefined, codex);
+  }, undefined, tempRoot(t), undefined, undefined, codex);
   const url = await listen(t, server);
   function send(path = '/', options: http.RequestOptions = {}, body?: Buffer) {
     return new Promise<http.IncomingMessage>((resolve, reject) => {
@@ -57,12 +58,13 @@ test('only the Codex path switches upstream; only conversations lose their encod
     assert.equal(req.headers['x-mc-cwd'], undefined);
     assert.equal(req.headers['x-mc-session'], undefined);
     seen.push({ path: req.url!, encoding: req.headers['content-encoding'] });
+    if (req.url === '/backend-api/codex/responses') res.statusCode = 400;
     req.pipe(res);
   });
   const base = await listen(t, fake);
   const { send, logs } = await setup(t, base, undefined, new URL('/backend-api', base));
   const summary = zstdCompressSync(' { "input": [] } ');
-  const conversation = Buffer.from('{"prompt_cache_key":"session-123"}');
+  const conversation = Buffer.from('{"prompt_cache_key":"session-123","input":"Hello"}');
   for (const [path, encoding, input, expected] of [
     ['/codex/responses?x=1', 'zstd', summary, summary],
     ['/codex/responses', 'zstd', zstdCompressSync(conversation), conversation],
@@ -71,8 +73,15 @@ test('only the Codex path switches upstream; only conversations lose their encod
     ['/v1/messages', 'zstd', summary, summary],
   ] as const) {
     const reply = await send(path, { method: 'POST', headers: { ...labels, 'content-encoding': encoding } }, input);
-    assert.equal(reply.statusCode, 200);
-    assert.deepEqual(await buffer(reply), expected);
+    if (expected === conversation) {
+      assert.equal(reply.statusCode, 400);
+      const sent = JSON.parse((await buffer(reply)).toString()) as { input: unknown[]; prompt_cache_key: string };
+      assert.equal(sent.prompt_cache_key, 'session-123');
+      assert.match(JSON.stringify(sent.input.at(-1)), /Hello/);
+    } else {
+      assert.equal(reply.statusCode, 200);
+      assert.deepEqual(await buffer(reply), expected);
+    }
   }
   assert.deepEqual(seen, [
     { path: '/backend-api/codex/responses?x=1', encoding: 'zstd' },

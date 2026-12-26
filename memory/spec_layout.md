@@ -10,10 +10,11 @@ renamed.
 | `src/cli.ts` | The `mc` command: `--version`, `on`, `off`, `status`, `ui`, `sessions`, `config`, `start`, `stop`, and `serve` with its options, request log and stop | `serve`, `configure` | [forwarding.md](arch/forwarding.md) |
 | `src/proxy.ts` | The proxy server: streams requests and replies, cancels, answers 502, reports each request once | `createProxy`, `Completion` | [forwarding.md](arch/forwarding.md) |
 | `src/claude-code.ts` | Reads Claude Code's requests: which are compressed, the session key, the session's label | `route`, `uncompressible`, `sessionLabel` | [claude-code.md](arch/claude-code.md) |
-| `src/pi.ts` | Reads pi's Codex requests in the proxy: labels, body, summary or conversation | `labels`, `codexBody` | [pi.md](arch/pi.md) |
+| `src/pi.ts` | Reads pi's Codex requests in the proxy: labels, body, summary or conversation | `labels`, `codexBody`, `piSession` | [pi.md](arch/pi.md) |
 | `src/pi-extension.ts` | The helper extension inside pi: starts the proxy, sets the address, labels requests | default export | [pi.md](arch/pi.md) |
 | `src/engine/host.ts` | The engine host: session state, folding, running our tools; the `Format` interface | `createEngine`, `Format` | [compression.md](arch/compression.md) |
 | `src/engine/anthropic.ts` | The Anthropic format: conversion, prompt and tools in the request, cache marks, round records | `anthropic` | [compression.md](arch/compression.md) |
+| `src/engine/responses.ts` | The Codex (OpenAI Responses) format: conversion, prompt and tools, rendering, round records | `responses` | [pi.md](arch/pi.md) |
 | `src/engine/inject.ts` | The prompt, the tool list and the nudges, for any format | `prompt`, `ownTools`, `createNudge`, `isOwnTool` | [compression.md](arch/compression.md) |
 | `src/engine/budget.ts` | The context size given to the kernel: reported usage or an estimate | `createBudget` | [compression.md](arch/compression.md) |
 | `src/engine/cache.ts` | Cache use per reply, the split of misses and fold payback | `readUsage`, `cacheReport` | [web-ui.md](arch/web-ui.md) |
@@ -29,6 +30,7 @@ renamed.
 | `src/store.ts` | The session folders and atomic writes; a request's working directory | `openStore`, `requestDirectory`, `atomic` | [compression.md](arch/compression.md) |
 | `src/filter.ts` | Removes imitated tags and `[ACP]` lines from streamed text | `createFilter` | [compression.md](arch/compression.md) |
 | `src/loop.ts` | Joins upstream rounds into one reply, streamed or not | `relayStream`, `relayMessage` | [compression.md](arch/compression.md) |
+| `src/codex-loop.ts` | Joins Codex rounds into one streamed reply | `codexLoop` | [pi.md](arch/pi.md) |
 | `src/config.ts` | The config files: read, validate, resolve per project and model, edit | `createConfig`, `UsageError` | [config.md](arch/config.md) |
 | `src/settings.ts` | The settings and their defaults | `defaults`, `Settings` | [config.md](arch/config.md) |
 | `src/connect.ts` | `mc on` and `mc off`: edits Claude Code's settings and keeps the record to undo it | `connect`, `connectionStatus` | [claude-code.md](arch/claude-code.md) |
