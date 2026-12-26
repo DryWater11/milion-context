@@ -42,6 +42,7 @@ One runtime dependency: `jimp` 1.6.1 (image shrinking, loaded only when used). D
 | `node src/cli.ts status` | Shows whether Claude Code here goes through the proxy, and what is wrong; only reads | yes |
 | `node src/cli.ts sessions [--all]`, `node src/cli.ts sessions delete <id> [--force]` | Lists or deletes saved sessions | yes, in a temporary home |
 | `npm run test:live` | Live test, see [spec_test.md](spec_test.md) | yes |
+| `npm run test:live-pi` | Live test of pi on Codex, see [spec_test.md](spec_test.md) | yes |
 | `npm run prepare` | Compiles the kernel alone, after an update | yes |
 | `npm run test:kernel` | The vendored kernel's own tests | yes |
 | `node scripts/update-kernel.ts --tag vX.Y.Z --proxy http://127.0.0.1:10808` | Replaces the kernel copy; about a minute | yes |

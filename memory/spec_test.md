@@ -44,6 +44,10 @@ spends the user's quota, so it runs only when asked. Set `MC_LIVE_UPSTREAM_PROXY
 
 In the daily path and web page tests Claude Code keeps the real home for its login; a `NODE_OPTIONS=--import` preload gives only our CLI and proxy a temporary one.
 
+`npm run test:live-pi` (`tests/live-pi.ts`, about 4 minutes): the installed pi on GPT-6.3 Astra and GPT-6.2 Sol through our proxy: a fold, `search_context`, `decompress`, a restart of both processes, `--print` and `/compact`. It prints
+the reasoning Codex removed, cached input and the error of our size estimates. It uses the login in the real pi agent directory in place and spends the user's quota, so it runs only when asked. A guard refuses every direct
+connection to Codex, and the test checks that pi's settings file did not change. `MC_LIVE_UPSTREAM_PROXY`, `HTTPS_PROXY` or the user's config names the upstream proxy.
+
 ## Fixtures and golden files
 
 `tests/fixtures/` holds a self-signed certificate and key for 127.0.0.1, test only. Recorded traffic contains private content and credentials: a fixture is written by hand or scrubbed, never

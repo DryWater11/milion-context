@@ -14,7 +14,7 @@ import { tempRoot } from './temp.ts';
 const install = join(homedir(), '.pi/agent/install');
 const current = join(install, 'current-version');
 const version = existsSync(current) ? readFileSync(current, 'utf8').trim() : undefined;
-const pi = join(install, 'releases', version ?? '', 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js');
+export const pi = join(install, 'releases', version ?? '', 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js');
 export const options = { skip: version === undefined && 'pi is not installed', timeout: 30000 };
 export const src = join(import.meta.dirname, '..', 'src');
 

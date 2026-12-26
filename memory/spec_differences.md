@@ -6,6 +6,8 @@ Part of the spec; index in [SPEC.md](SPEC.md).
 user's settings. `tests/replay.test.ts` checks it ([spec_test.md](spec_test.md)). Every known difference is in one of the two lists below; a new
 one needs the user's approval.
 
+pi is not covered by that check: billion-context runs inside pi there, so the requests are not compared byte for byte. The engine, prompt, tools, limits and nudges are the same ([pi.md](arch/pi.md)).
+
 ## By design
 
 Scope, safety and storage choices.

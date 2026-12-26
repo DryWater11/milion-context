@@ -102,6 +102,7 @@ renamed.
 | `tests/replay-cases.ts` | The invented conversations | `cases` | [spec_test.md](spec_test.md) |
 | `tests/replay-driver.ts` | Plays them as a harness against a proxy and a fake model; shared by the test and the recorder | `driver`, `normalize` | [spec_test.md](spec_test.md) |
 | `tests/fixtures/replay/` | The recorded requests | — | [spec_test.md](spec_test.md) |
+| `tests/live-pi.ts` | Live pi sessions on Codex: fold, search, decompress, restart, `--print`, `/compact`, and measurements; uses the user's login | — | [spec_test.md](spec_test.md) |
 | `tests/live.ts` | Real Claude Code sessions through `mc serve`, and through `mc on` with the start hook, one of them watched in the page; uses the user's login | — | [spec_test.md](spec_test.md) |
 | `tests/fixtures/test-only-*.pem` | Self-signed certificate and key for 127.0.0.1, used only by tests | — | [spec_test.md](spec_test.md) |
 

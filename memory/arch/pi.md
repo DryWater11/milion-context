@@ -5,8 +5,6 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 **Where.** `src/pi-extension.ts` (the helper extension, runs inside pi), `src/pi.ts` (reads labels and bodies in the proxy), `forwardCodex` in `src/proxy.ts`, `src/engine/responses.ts` (the Codex format), `src/codex-loop.ts` (joins the rounds), `src/connect.ts` and `src/pi-entries.ts` (`mc on pi`, `mc off pi`).
 Why pi uses the proxy: [ADR 0005](../adr/0005-pi-through-the-proxy.md). Facts about pi and Codex: plan P5 in [spec_impl.md](../spec_impl.md).
 
-**Built so far:** everything but the live test (step 7 of P5): it has run against a fake Codex server only.
-
 ## Design
 
 - **The helper extension** runs `mc start`, asks the proxy whether it handles pi, sets pi's Codex address to it, and labels requests. pi waits for this before its first request.
@@ -41,7 +39,17 @@ The engine, prompt, tools and limits are those of [compression.md](compression.m
 - **Encrypted reasoning** is counted at a quarter token per character until usage arrives; then the unexplained input is shared among the reasoning items of that request. The shares are kept in memory for 20 sessions,
   so after a restart the estimate is used until the next reply. Requests with encrypted reasoning do not train the image rate or the text ratio.
 - **Removed reasoning.** Codex reports reasoning it left out in `input_transformations`. Those items count as 0 tokens and give a fold no saving. From GPT-6.2 on it removes reasoning that follows an edit of
-  earlier input (`prefix_mismatch`, from pi's source), and a fold is such an edit. How much a fold loses this way is not measured yet.
+  earlier input (`prefix_mismatch`, from pi's source), and a fold is such an edit.
+  Measured live on 2026-12-26 with GPT-6.3 Astra and GPT-6.2 Sol, small sessions: right after a fold all encrypted reasoning in the request was removed (2 of 2, 3 of 3), and it stayed removed; a nudge that left the
+  history cost 1 of 2 items without any fold.
+- **Accuracy of sizes**, same runs, on ordinary TypeScript: the sum per message is 14–27% too high before the first usage arrives, mostly within 6% after it, 19% too high once right after a fold, and 15–44% too high in the
+  first request after a restart, when the reasoning shares are gone. The estimate of a whole request counts characters and is 2–3.5 times too high on purpose; it is used only when there is no usable report.
+
+## Subagents
+
+Not built here; pi has plugins for them. A subagent that runs as its own pi process, or loads the user's extensions, is an ordinary pi session for us, with its own folds.
+`pi-subagents` runs foreground subagents inside the parent process: they inherit our provider address but not our header hook, so their requests carry no labels and get 409. Its setting
+`subagents.defaultSubagentOnlyExtensions` in pi's `settings.json`, with the path of our helper, fixes that. Tried offline with `pi-subagents` 0.91.0 and `billion-context-pi-subagents` 0.1.1; the second needs no setting.
 
 ## Sessions
 
@@ -81,4 +89,4 @@ The engine, prompt, tools and limits are those of [compression.md](compression.m
 ## Tests
 
 `tests/pi.test.ts` runs the installed pi with a temporary agent directory, an invented login, a fake Codex server and a guard that blocks every other connection. It is skipped when
-pi is not installed. `tests/proxy.test.ts` covers the refusals, `tests/pi-compress.test.ts` the folding, `tests/pi-sessions.test.ts` the sessions, `tests/connect-pi.test.ts` connecting.
+pi is not installed. `tests/proxy.test.ts` covers the refusals, `tests/pi-compress.test.ts` the folding, `tests/pi-sessions.test.ts` the sessions, `tests/connect-pi.test.ts` connecting. `tests/live-pi.ts` runs live, see [spec_test.md](../spec_test.md).

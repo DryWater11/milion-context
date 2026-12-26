@@ -1,6 +1,6 @@
 # milion-context — Implementation Status
 
-**Status:** genesis; milestones M0 and M1 are shipped; M2 is built (P3) and waits for the user's trial week; M3 is shipped (P4); M4 is planned (P5). Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
+**Status:** genesis; milestones M0 and M1 are shipped; M2 is built (P3) and waits for the user's trial week; M3 is shipped (P4); M4 is built (P5) and waits for the user's switch. Full narrative: [history/spec_impl_detail.md](history/spec_impl_detail.md). Design: [SPEC.md](SPEC.md).
 
 **Rules:** `/bookkeep` holds the record rules (plans, the 10-entry History, the detail file).
 
@@ -195,7 +195,8 @@ subagent tools; importing billion-context's sessions; new web UI views.
 6. **done 2026-12-26** `mc on pi`, `mc off pi` and pi in `mc status`: the record, the refusal while billion-context is enabled (user or current project settings), a file pi has rewritten since, a missing helper extension · one-way
    · blocked by: 2 · verify: `node --test tests/connect-pi.test.ts tests/connect.test.ts tests/status.test.ts`
    → connects a temporary agent directory of the installed pi and undoes it; refuses every form of billion-context we know; open: the user's own pi, step 8
-7. Live acceptance on Codex with the user's login: a fold, a `decompress`, a `search_context`, a resumed session with the folds still in effect, and a `--print` run. It also measures which reasoning Codex reports as removed after a fold and after a nudge, and how accurate the per-message sizes are · two-way · blocked by: 5, 6 · verify: `node --test tests/live-pi.ts`
+7. **done 2026-12-26** Live acceptance on Codex with the user's login: a fold, a `decompress`, a `search_context`, a resumed session with the folds still in effect, and a `--print` run. It also measures which reasoning Codex reports as removed after a fold and after a nudge, and how accurate the per-message sizes are · two-way · blocked by: 5, 6 · verify: `node --test tests/live-pi.ts`
+   → passes on GPT-6.3 Astra and GPT-6.2 Sol; a fold costs the reasoning before it, numbers in [arch/pi.md](arch/pi.md); open: two assertions made stricter after the last live run have not run live
 8. The switch, by the user, after `/impl` has finished steps 1–7 and listed the subagent plugins that work without billion-context, with how each is installed: choose and try one, remove billion-context from pi, run `mc on pi`
    · two-way · blocked by: 7 · verify: the user confirms a day of pi work with compression and subagents, and `mc status` shows pi connected without problems
 

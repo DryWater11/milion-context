@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · P5 step 7 · Live acceptance of pi on Codex
+
+- **Summary:** pi folds, searches, restores and resumes on the real Codex through the proxy, on both models the user has.
+- **Changes:** new `tests/live-pi.ts`; `tests/pi-helper.ts`, `package.json`; separate commit `84ddf91` for `src/pi-entries.ts` and its test; [pi.md](../arch/pi.md), [INDEX.md](../arch/INDEX.md), [spec_test.md](../spec_test.md), [spec_layout.md](../spec_layout.md), [spec_build.md](../spec_build.md), [spec_differences.md](../spec_differences.md).
+- **Decisions:** the test uses pi's login in place and gives pi a guard as its network proxy, so a request that bypasses our proxy fails the test. `billion-context-pi`, a second compressor for pi, is refused like `billion-context`; `billion-context-pi-subagents` is not.
+- **Results:** live run 6 passed in 226 s. A fold removed all encrypted reasoning before it (2 of 2, 3 of 3), a vanished nudge 1 of 2. Cached input fell once by about 9,600 tokens. Size estimates are in [pi.md](../arch/pi.md). typecheck 0 errors; lint 0 findings; tests 544/546, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** live runs 1–4 failed, mostly because of the test; the causes of run 1 and of one part of run 3 were not isolated. After run 6 a review made two assertions stricter (a nudge anywhere in the history, every part of the original); they were checked offline, not live. pi says "Auto-compaction cancelled" each time it is over its own limit (50 times in the test, which forced it).
+
 ## 2026-12-26 · P5 step 6 · mc on pi
 
 - **Summary:** `mc on pi` and `mc off pi` connect and disconnect pi for all projects, and `mc status` reports pi.
