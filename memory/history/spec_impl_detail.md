@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · P5 step 1 · Live probe of pi and Codex
+
+- **Summary:** A throwaway proxy between pi and Codex confirmed the two facts ADR 0005 depends on: Codex accepts hidden rounds, and pi falls back to HTTP when WebSocket is refused.
+- **Changes:** the Facts of plan P5 in `spec_impl.md`. No code: the probe (a pi extension, a proxy, a fake Codex server and a runner) stayed in the session's scratch folder.
+- **Decisions:** the proxy answers its own errors to pi with 409, as for Claude Code, and avoids texts that pi reads as retryable. A reply with one of our calls and one of pi's ends the loop. A hidden round's reasoning needs no removal.
+- **Results:** pi 1.11.0, live on gpt-6.3-astra and gpt-6.2-sol. WebSocket refused with 426 or a closed socket: one attempt, then HTTP, nothing shown. A hidden round with 1 (astra) and 2 (sol) encrypted reasoning items: the next request, with those items and without the call, completed. Our call beside `read`: the next request completed. Summary requests carry our labels but no session header or cache key. Against the fake server, 400, 409, 422, 500 and 502 each gave one request and one message. `~/.pi` settings and models files unchanged. typecheck 0 errors; lint 0 findings; tests 379/381, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** the first live run left the reasoning question open, because the model did not reason, and the probe wrongly sent a hidden round while pi's own call had no output. Both were fixed and rerun. Cache warming was read in the source only: no Codex model schedules it. The error cases ran only against the fake server.
+
 ## 2026-12-26 · Fix · Context size stays visible while a reply streams
 
 - **Summary:** Claude Code's context size no longer falls to 0 while a reply streams (feedback 5 in `vision_user.md`).

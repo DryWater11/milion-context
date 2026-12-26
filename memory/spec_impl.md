@@ -149,13 +149,24 @@ subagent tools; importing billion-context's sessions; new web UI views.
 - **Web UI:** pi sessions are in the same list with a harness label, and the session page works for them.
 - **Subagents:** not built. Removing billion-context also removes its `acp_delegate` tools (about 100 runs in December), so the user chooses a separate plugin before the switch.
 
-**Facts, 2026-12-26** (pi 1.11.0, its docs and installed source; not tested live)
-- `registerProvider('openai-codex', { baseUrl })` changes only the address. pi appends `/codex/responses`; the default base is `https://chatgpt.com/backend-api`.
-- Over WebSocket pi can send only the new items. When the connection fails before a reply starts, it uses HTTP for the rest of the session.
-- Over HTTP the body is the full history, compressed with zstd. `session-id` and `prompt_cache_key` carry the session ID. Summary requests have no `prompt_cache_key`.
-- The system prompt is a leading `developer` item; later ones can change the prompt or the tools. Reasoning comes back as encrypted items.
-- `before_provider_headers` lets the extension add headers. `session_before_compact` names the reason: `manual`, `threshold` or `overflow`.
-- If an extension fails to load or a handler throws, pi reports it and goes on without it.
+**Facts, 2026-12-26** (pi 1.11.0; "live" means tested against Codex on gpt-6.3-astra and gpt-6.2-sol, "fake" against an invented Codex server, "source" read in pi's installed code)
+- **Address** (live): `registerProvider('openai-codex', { baseUrl })` changes only the address. pi appends `/codex/responses`; the default base is `https://chatgpt.com/backend-api`.
+- **WebSocket** (live): does pi fall back to HTTP after a refusal? Yes. After a 426 or a closed socket it makes one attempt, then uses HTTP for the rest of the session, and shows nothing. Each summary request tries
+  WebSocket again.
+- **Requests** (live): over HTTP the body is the full history, compressed with zstd. `session-id`, `prompt_cache_key` and our session label all hold pi's session ID. `before_provider_headers` adds the labels.
+- **System prompt** (live, source): a `developer` item, but not always the first one: an `additional_tools` developer item can come before it. The prompt goes into the first developer item that has content; our
+  tools go into the `additional_tools` item when there is one, else into `tools`.
+- **Hidden rounds** (live): does Codex accept our tools and prompt, a hidden round, and later its reasoning without its call? Yes, all of them: the next request was answered normally with 1 or 2 such encrypted reasoning
+  items in it, and Codex reported none as removed.
+- **Our call beside a harness call** (live): the loop ends there. Every `function_call` in a request needs its `function_call_output`, so a hidden round is refused while pi's own call has no output. When the loop ends
+  and our call is left out, pi's next request is accepted.
+- **Codex errors** (live): a refused request can be HTTP 200 with an SSE `error` event and no `response.created`, so the status alone does not show success.
+- **Our errors** (fake, source): which status makes pi show an error once, without retries? 400, 409, 422, 500 and 502 all do with pi's default retry settings: one request, one message. Use 409, as for Claude Code.
+  Not 429: pi replaces its text with a usage-limit message. The text matters too: `500`, `502` or `timeout` in it causes retries, and `prompt is too long` starts overflow recovery. An SSE `error` event is shown with the prefix `Codex error: `, a `response.failed` without it.
+- **Summary requests** (live), for a branch and for `/compact`: our labels, but no `session-id`, `x-client-request-id`, `prompt_cache_key` or tools.
+- **Cache warming** (source): none of pi's 11 Codex models declares a cache lifetime, so pi sends no such request. One would keep `prompt_cache_key` and set `max_output_tokens` to 16.
+- `session_before_compact` names the reason: `manual`, `threshold` or `overflow` (docs).
+- If an extension fails to load or a handler throws, pi reports it and goes on without it (docs).
 - pi rewrites its own `settings.json`, so an exact restore by `mc off pi` will be rare; removing only our entry is the usual case.
 - The kernel converts this format: `responsesToCore` and `coreToResponses` in `vendor/acp-kernel/src/wire/responses.ts`.
 
@@ -166,9 +177,10 @@ subagent tools; importing billion-context's sessions; new web UI views.
 - Claude Code's requests stay byte for byte the same: `tests/replay.test.ts` passes unchanged.
 
 **Steps**
-1. Live probe, before anything is built on the facts above: a throwaway extension and local server between pi and Codex. It answers: does pi fall back to HTTP after a refused WebSocket; does Codex accept our
+1. **done 2026-12-26** Live probe, before anything is built on the facts above: a throwaway extension and local server between pi and Codex. It answers: does pi fall back to HTTP after a refused WebSocket; does Codex accept our
    tools and prompt, a hidden round, and in the next request the reasoning items of that round without its call; which status makes pi show an error once, without retries; do summary and cache-warming
    requests differ as described · two-way · blocked by: none · verify: the Facts above are corrected and each question has its answer there, with the pi version; no probe file is left in the repo
+   → Codex accepts hidden rounds and later their reasoning without the call, on both models tested; pi falls back to HTTP after one refused WebSocket. ADR 0005 holds; open: none
 2. Forwarding: the proxy sends Codex requests to the Codex address and everything else where it goes today, refuses WebSocket, reads zstd bodies and removes our labels. The helper extension starts the proxy,
    sets the address and labels requests. Nothing is folded yet · one-way (the label names) · blocked by: 1 · verify: `node --test tests/pi.test.ts tests/proxy.test.ts`, where the installed pi completes a turn with a tool call against the fake server
 3. Split the format-specific parts out of the engine host (conversion, prompt and tool injection, cache marks, result records), with Claude Code as the only format · two-way · blocked by: none · verify: `node --test tests/replay.test.ts tests/compress.test.ts tests/requests.test.ts tests/marks.test.ts tests/tools.test.ts tests/sessions.test.ts`, with no change to those files or the fixtures
