@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · P5 step 6 · mc on pi
+
+- **Summary:** `mc on pi` and `mc off pi` connect and disconnect pi for all projects, and `mc status` reports pi.
+- **Changes:** `src/connect.ts`, `src/status.ts`, `src/cli.ts`, `tests/status.test.ts`; new `src/pi-entries.ts`, `tests/connect-pi.test.ts`; [pi.md](../arch/pi.md), [claude-code.md](../arch/claude-code.md), [INDEX.md](../arch/INDEX.md), [spec_layout.md](../spec_layout.md), [spec_test.md](../spec_test.md).
+- **Decisions:** the entry is the full path of the helper extension. Personal settings are judged without the project's, because the connection is for all projects. When it is unclear whether billion-context is enabled, `mc on pi` refuses instead of copying pi's resolver.
+- **Results:** the step's tests 108/109, 1 skipped. typecheck 0 errors; lint 0 findings; tests 542/544, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** three review rounds found nine accepted defects, six of them ways to miss an enabled billion-context. The last two (a trailing space, a broken manifest list) were fixed after the review limit with the user's agreement and checked by reproduction, without a fourth round. Known limits are in [pi.md](../arch/pi.md). The user's pi settings were not touched.
+
 ## 2026-12-26 · Fix · Config tests that failed in full runs
 
 - **Summary:** `tests/config.test.ts` no longer fails with `Cannot destructure property 'socket' of 'parser.deref(...)'`.

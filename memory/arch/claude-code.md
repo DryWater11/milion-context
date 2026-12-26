@@ -2,7 +2,7 @@
 
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
-**Where.** Forwarding: [forwarding.md](forwarding.md). `mc on` and `mc off`: `src/connect.ts`; `mc status`: `src/status.ts`. Facts are from the Claude Code docs
+**Where.** Forwarding: [forwarding.md](forwarding.md). `mc on` and `mc off`: `src/connect.ts`; `mc status`: `src/status.ts`. For pi: [pi.md](pi.md). Facts are from the Claude Code docs
 (`llm-gateway-protocol`, `env-vars`, `permission-modes`, `plugins-reference`), read on 2026-12-24 with 2.1.354 installed,
 unless marked **unverified**.
 

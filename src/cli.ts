@@ -2,7 +2,7 @@
 import { format, parseArgs } from 'node:util';
 import manifest from '../package.json' with { type: 'json' };
 import { createConfig, UsageError } from './config.ts';
-import { connect } from './connect.ts';
+import { connect, connectPi } from './connect.ts';
 import { openUI, start, stop } from './lifetime.ts';
 import { createLogs } from './logs.ts';
 import { createProxy } from './proxy.ts';
@@ -10,7 +10,7 @@ import { deleteSession, listSessions } from './sessions.ts';
 import { reportStatus } from './status.ts';
 import { createUpstream, type Upstream } from './upstream.ts';
 
-const usage = 'usage: mc --version | mc (on | off) [--global] | mc status | mc ui | mc sessions [--all] | mc sessions delete <id> [--force] | mc start | mc stop [--force] | mc serve [--port n] [--upstream url] [--codex-upstream url] [--upstream-proxy url] | mc config ...';
+const usage = 'usage: mc --version | mc (on | off) [--global | pi] | mc status | mc ui | mc sessions [--all] | mc sessions delete <id> [--force] | mc start | mc stop [--force] | mc serve [--port n] [--upstream url] [--codex-upstream url] [--upstream-proxy url] | mc config ...';
 const configUsage = 'usage: mc config [--model id] | mc config (set key value | unset key) [--global] [--model key]';
 
 function usageError(message: string) {
@@ -125,6 +125,8 @@ try {
     await start(createConfig().global().port);
   } else if (command === 'stop' && (!args.length || (args.length === 1 && args[0] === '--force'))) {
     await stop(createConfig().global().port, args.length > 0);
+  } else if ((command === 'on' || command === 'off') && args.length === 1 && args[0] === 'pi') {
+    connectPi(command);
   } else if ((command === 'on' || command === 'off') && (!args.length || (args.length === 1 && args[0] === '--global'))) {
     await connect(command, args.length > 0);
   } else if (command === 'serve') {

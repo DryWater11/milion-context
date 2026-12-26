@@ -1,5 +1,5 @@
 import { createConfig } from './config.ts';
-import { connectionStatus } from './connect.ts';
+import { connectionStatus, piStatus } from './connect.ts';
 import { PortBusy, status } from './lifetime.ts';
 
 function uptime(seconds: number) {
@@ -11,7 +11,7 @@ function uptime(seconds: number) {
   return `${Math.floor(seconds)}s`;
 }
 
-async function proxyStatus(port: number | undefined, connected: boolean, problems: string[]) {
+async function proxyStatus(port: number | undefined, connected: boolean, pi: boolean, problems: string[]) {
   if (port === undefined) return 'unknown (check global config)';
   try {
     const proxy = await status(port);
@@ -19,7 +19,7 @@ async function proxyStatus(port: number | undefined, connected: boolean, problem
       const version = /^\d+\.\d+\.\d+$/.test(proxy.version) ? proxy.version : 'unknown';
       return `running on port ${port}, version ${version}, uptime ${uptime(proxy.uptime)}`;
     }
-    if (connected) problems.push('Proxy is down; it starts with the next session, or run mc start.');
+    if (connected || pi) problems.push(`Proxy is down; it starts with the next ${pi ? 'pi ' : ''}session, or run mc start.`);
     return `not running (port ${port})`;
   } catch (error) {
     if (error instanceof PortBusy) {
@@ -35,8 +35,10 @@ export async function reportStatus() {
   const problems: string[] = [];
   const { port, files } = createConfig().inspect(process.cwd(), problems);
   const connection = connectionStatus(port, problems);
-  const proxy = await proxyStatus(port, connection.connected, problems);
+  const pi = piStatus(problems);
+  const proxy = await proxyStatus(port, connection.connected, pi.connected, problems);
   console.log(`Connected: ${connection.text}`);
+  console.log(`pi: ${pi.text}`);
   console.log(`Proxy: ${proxy}`);
   console.log(`Config: ${files.join(', ') || 'none'}`);
   if (!problems.length) return 0;

@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { createConfig, object, parseObject, projectRoot, readProblem, writeTarget } from './config.ts';
+import { agentDirectory, billion, exclusion, extensions, helper, localPath, packages, pattern } from './pi-entries.ts';
 import { atomic, hash } from './store.ts';
 
 const cliPath = join(import.meta.dirname, 'cli.ts');
@@ -21,6 +22,7 @@ interface Connection {
   env: Record<string, string>;
   hook?: typeof hook;
   created: { directory: boolean; env: boolean; hooks: boolean; sessionStart: boolean };
+  pi?: { extension: string; created: boolean };
   pending?: Connection | null;
   beforeHash?: string | null;
 }
@@ -49,6 +51,7 @@ function location(global: boolean) {
 }
 
 function hasEntries(data: Record<string, unknown>, record: Connection) {
+  if (record.pi) return Array.isArray(data.extensions) && data.extensions.includes(record.pi.extension);
   const url = record.env.ANTHROPIC_BASE_URL;
   if (url && object(data.env) && data.env.ANTHROPIC_BASE_URL === url) return true;
   if (isDeepStrictEqual(record.hook, record.pending?.hook)) return false;
@@ -305,14 +308,212 @@ export async function connectedProjects(root: string) {
   return projects;
 }
 
-function recordPath(target: string) {
-  return join(homedir(), '.local', 'share', 'milion-context', 'connections', `${hash(target)}.json`);
+function enablePi(path: string, data: Record<string, unknown>, record: Connection) {
+  if (pattern(helper)) throw new Error(`${helper}: pi would read this path as a pattern; move the repo first.`);
+  if (!statSync(helper, { throwIfNoEntry: false })?.isFile()) throw new Error(`Missing pi extension: ${helper}`);
+  const entries = extensions(path, data);
+  const old = record.pi ? entries.indexOf(record.pi.extension) : -1;
+  const present = entries.findIndex(s => !pattern(s) && !relative(localPath(path, s), helper));
+  if (present >= 0 && present !== old) {
+    if (old >= 0) entries.splice(old, 1);
+    delete record.pi;
+    return;
+  }
+  record.pi = { extension: helper, created: old >= 0 ? record.pi!.created : data.extensions === undefined };
+  entries[old < 0 ? entries.length : old] = helper;
+  data.extensions = entries;
+}
+
+function disablePi(data: Record<string, unknown>, record: Connection) {
+  const entries = data.extensions;
+  if (!record.pi || !Array.isArray(entries) || !entries.includes(record.pi.extension)) {
+    return ' Extension entry gone or changed; left settings alone.';
+  }
+  entries.splice(entries.indexOf(record.pi.extension), 1);
+  if (record.pi.created && !entries.length) delete data.extensions;
+  return '';
+}
+
+function readSettings(path: string) {
+  return lstatSync(path, { throwIfNoEntry: false }) ? parseObject(path, readFileSync(path)).data : {};
+}
+
+// pi checks the directory itself first, then only its direct children.
+function discovered(dir: string, children = true): { path: string; owner: string }[] {
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
+  const manifest = readSettings(join(dir, 'package.json')).pi;
+  if (object(manifest) && Array.isArray(manifest.extensions) && manifest.extensions.every(e => typeof e === 'string')) {
+    const files = manifest.extensions.map(e => resolve(dir, e)).filter(existsSync);
+    if (files.length) return files.map(path => ({ path, owner: dir }));
+  }
+  for (const name of ['index.ts', 'index.js']) if (existsSync(join(dir, name))) return [{ path: join(dir, name), owner: dir }];
+  if (!children) return [];
+  return readdirSync(dir).flatMap(name => {
+    if (name.startsWith('.') || name === 'node_modules') return [];
+    const file = join(dir, name);
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return discovered(file, false);
+    return /\.[jt]s$/.test(name) ? [{ path: file, owner: file }] : [];
+  });
+}
+
+function billionExtension({ path, owner }: { path: string; owner: string }) {
+  return isBillion(path) || (owner !== path && isBillion(owner));
+}
+
+function isBillion(path: string) {
+  if (billion(path)) return true;
+  const info = statSync(path, { throwIfNoEntry: false });
+  if (!info) return false;
+  const target = writeTarget(path);
+  if (billion(target)) return true;
+  for (let dir = info.isDirectory() ? target : dirname(target); ; dir = dirname(dir)) {
+    const manifest = join(dir, 'package.json');
+    if (lstatSync(manifest, { throwIfNoEntry: false })) {
+      const name = readSettings(manifest).name;
+      return typeof name === 'string' && billion(name);
+    }
+    if (dir === dirname(dir)) return false;
+  }
+}
+
+function localPackageProblem(dir: string, entry: string, problem: string) {
+  if (isBillion(dir)) return problem;
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+  if (discovered(join(dir, 'extensions')).some(billionExtension)) return problem;
+  const manifest = readSettings(join(dir, 'package.json')).pi;
+  if (!object(manifest) || manifest.extensions === undefined) return;
+  const entries = manifest.extensions;
+  if (!Array.isArray(entries) || !entries.every(e => typeof e === 'string')) {
+    return `${entry}: cannot check for billion-context; fix pi.extensions in the package manifest.`;
+  }
+  for (const source of entries) {
+    // pi expands package globs before discovery. Don't try to reproduce its resolver.
+    if (/^[!+-]/.test(source)) continue;
+    if (pattern(source)) return `${entry}: cannot rule out billion-context in a manifest glob; use explicit extension paths.`;
+    const path = resolve(dir, source);
+    if (isBillion(path) || discovered(path).some(billionExtension)) return problem;
+  }
+}
+
+// Filesystem errors can quote a credential-bearing settings value, even when the file doesn't exist.
+function inspectPi<T>(label: string, inspect: () => T): T {
+  try { return inspect(); }
+  catch (cause) { throw new Error(`${label}: cannot check for billion-context; verify the paths.`, { cause }); }
+}
+
+const piProject = () => join(process.cwd(), '.pi', 'settings.json');
+
+function piProblems(path: string, data: Record<string, unknown>, active?: string) {
+  const project = piProject();
+  const local = readSettings(project);
+  const problems: string[] = [];
+  // The connection is global. A project may add a conflict, never hide a personal one.
+  // For explicit extension paths pi resolves the project first, with each scope's own patterns.
+  for (const [file, settings] of [[project, local], [path, data]] as const) {
+    for (const pkg of packages(file, settings, file === project)) {
+      const conflict = inspectPi(pkg.entry, () => {
+        // A local file is loaded directly by pi, bypassing package filters.
+        if (!pkg.enabled && !(pkg.path && statSync(pkg.path, { throwIfNoEntry: false })?.isFile())) return;
+        if (billion(pkg.source)) return pkg.problem;
+        if (pkg.path) return localPackageProblem(pkg.path, pkg.entry, pkg.problem);
+      });
+      if (conflict) problems.push(conflict);
+    }
+    const entries = extensions(file, settings);
+    for (const [i, entry] of entries.entries()) {
+      if (pattern(entry)) continue;
+      const label = `${file}: extensions[${i}]`;
+      inspectPi(label, () => {
+        const source = localPath(file, entry);
+        const files = discovered(source);
+        if (!files.length) files.push({ path: source, owner: source });
+        const helperPath = active;
+        if (helperPath && files.some(f => !relative(f.path, helperPath))) {
+          const override = exclusion(file, entries, helperPath);
+          if (override) problems.push(`${file}: remove the pi extension override at ${override} and reload pi.`);
+          active = undefined;
+        }
+        if (files.some(f => !exclusion(file, entries, f.path) && billionExtension(f))) {
+          problems.push(`${label} points to billion-context; remove that entry.`);
+        }
+      });
+    }
+    const dir = join(dirname(file), 'extensions');
+    inspectPi(dir, () => {
+      for (const extension of discovered(dir)) {
+        if (!exclusion(file, entries, extension.path, true) && billionExtension(extension)) {
+          problems.push(`Move billion-context out of pi's extensions directory: ${extension.owner}.`);
+        }
+      }
+    });
+  }
+  return problems;
+}
+
+export function piStatus(problems: string[]) {
+  let path = 'PI_CODING_AGENT_DIR', connected = false;
+  try {
+    const dir = agentDirectory();
+    path = join(dir, 'settings.json');
+    if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return { connected, text: `no (pi not found in ${dir})` };
+    const target = destination(path);
+    const bytes = existsSync(target) ? readFileSync(target) : undefined;
+    const data = bytes ? parseObject(path, bytes).data : {};
+    const { saved } = load(recordPath(target, true), target, bytes ? hash(bytes) : null, data);
+    const entry = saved?.pi?.extension ?? helper;
+    connected = extensions(path, data).some(s => !pattern(s) && !relative(localPath(path, s), entry));
+    if (saved && !connected) problems.push(`Missing pi extension entry in ${path}; run mc on pi again.`);
+    if (connected) {
+      if (!statSync(entry, { throwIfNoEntry: false })?.isFile()) {
+        problems.push(`Missing pi extension referenced by ${path}; run mc on pi from the new repo location.`);
+      }
+      problems.push(...piProblems(path, data, entry));
+    }
+  } catch (error) {
+    const file = error instanceof Error && error.message.startsWith(piProject()) ? piProject() : path;
+    problems.push(`${readProblem(file, error)}; repair the file and retry mc status.`);
+  }
+  return { connected, text: `${connected ? 'yes' : 'no'} (${path})` };
+}
+
+export function connectPi(action: 'on' | 'off') {
+  const dir = agentDirectory(), path = join(dir, 'settings.json');
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`pi not found in ${dir}.`);
+  // Like pi's proper-lockfile with realpath:false. Never break a lock, even an old one.
+  const lock = `${path}.lock`;
+  for (let attempt = 1; ; attempt++) {
+    try { mkdirSync(lock); break; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (attempt === 10) throw new Error(`${path} is locked; wait for pi to finish and try again.`, { cause: error });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  const owner = lstatSync(lock, { bigint: true });
+  function check() {
+    const now = lstatSync(lock, { bigint: true });
+    if (now.ino !== owner.ino || now.birthtimeNs !== owner.birthtimeNs) throw new Error(`Lost lock on ${path}`);
+  }
+  try { change(action, path, check); }
+  finally { check(); rmdirSync(lock); }
+}
+
+function recordPath(target: string, pi = false) {
+  const key = pi ? `pi\0${target}` : target;
+  return join(homedir(), '.local', 'share', 'milion-context', 'connections', `${hash(key)}.json`);
 }
 
 export async function connect(action: 'on' | 'off', global: boolean) {
   const path = location(global);
+  change(action, path);
+  if (!global && action === 'on') await warnIfTracked(path);
+}
+
+function change(action: 'on' | 'off', path: string, checkLock?: () => void) {
+  const pi = !!checkLock;
+  const notice = !pi ? reload : action === 'on' ? 'Run /reload or restart open pi sessions.'
+    : 'Restart open pi sessions; they still send requests to the proxy until then.';
   const target = destination(path);
-  const file = recordPath(target);
+  const file = recordPath(target, pi);
   if (action === 'off' && !existsSync(file)) {
     console.log(`${path}: not connected through mc on.`);
     return;
@@ -321,9 +522,14 @@ export async function connect(action: 'on' | 'off', global: boolean) {
   const { data, raw } = parseObject(path, bytes ?? Buffer.from('{}'));
   const current = bytes ? hash(bytes) : null;
   const { saved, finalize } = load(file, target, current, data);
+  if (pi && action === 'on') {
+    const problems = piProblems(path, data);
+    if (problems.length) throw new Error(problems.join('\n'));
+  }
+  checkLock?.();
   if (action === 'off' && (!saved || !bytes)) {
     unlinkSync(file);
-    console.log(saved ? `${path} is gone; removed the record.` : `${path}: not connected through mc on.`);
+    console.log(saved ? `${path} is gone; removed the record.${pi ? ` ${notice}` : ''}` : `${path}: not connected through mc on.`);
     return;
   }
   const before = JSON.stringify(data);
@@ -332,14 +538,14 @@ export async function connect(action: 'on' | 'off', global: boolean) {
     let note = '';
     if (unchanged && saved.exact) {
       if (saved.original === null) remove(target, saved.created.directory);
-      else atomic(target, Buffer.from(saved.original, 'base64'), 'settings');
-    } else if (bytes?.toString('base64') !== saved.original) {
-      note = disable(data, saved);
-      if (saved.original === null && !Object.keys(data).length) remove(target, saved.created.directory);
-      else if (JSON.stringify(data) !== before) atomic(target, format(data, raw, bytes), 'settings');
+      else atomic(target, Buffer.from(saved.original, 'base64'), 'settings', checkLock);
+    } else if (pi || bytes?.toString('base64') !== saved.original) {
+      note = pi ? disablePi(data, saved) : disable(data, saved);
+      if (!pi && saved.original === null && !Object.keys(data).length) remove(target, saved.created.directory);
+      else if (JSON.stringify(data) !== before) atomic(target, format(data, raw, bytes), 'settings', checkLock);
     }
     unlinkSync(file);
-    console.log(`Disconnected ${path}.${note} ${reload}`);
+    console.log(`Disconnected ${path}.${note} ${notice}`);
     return;
   }
   const record: Connection = saved && bytes ? structuredClone(saved) : {
@@ -349,7 +555,8 @@ export async function connect(action: 'on' | 'off', global: boolean) {
   };
   // A resolved link target need not identify the project that owns the settings.
   if (path !== target) record.settingsPath = path;
-  enable(path, data, record);
+  if (pi) enablePi(path, data, record);
+  else enable(path, data, record);
   const changed = JSON.stringify(data) !== before;
   if (changed) {
     const body = format(data, raw, bytes);
@@ -357,11 +564,12 @@ export async function connect(action: 'on' | 'off', global: boolean) {
     if (saved && bytes && !unchanged && bytes.toString('base64') !== record.original) record.exact = false;
     record.written = hash(body);
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    atomic(file, JSON.stringify({ ...record, pending: saved ?? null, beforeHash: current }));
-    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-    atomic(target, body, 'settings');
+    atomic(file, JSON.stringify({ ...record, pending: saved ?? null, beforeHash: current }), 'meta', checkLock);
+    if (!pi) mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    atomic(target, body, 'settings', checkLock);
   }
-  if (changed || finalize || saved?.settingsPath !== record.settingsPath) atomic(file, JSON.stringify(record));
-  console.log(`Connected ${path}. ${reload}`);
-  if (!global) await warnIfTracked(path);
+  if (changed || finalize || ((!pi || saved) && saved?.settingsPath !== record.settingsPath)) {
+    atomic(file, JSON.stringify(record), 'meta', checkLock);
+  }
+  console.log(`Connected ${path}. ${notice}`);
 }

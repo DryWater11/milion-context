@@ -71,7 +71,7 @@ async function setup(t: TestContext, state: 'up' | 'down' | http.Server = 'down'
   const url = `http://127.0.0.1:${port}`;
   put(config, { port, upstreamProxy });
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: dirname(global),
-    ANTHROPIC_BASE_URL: 'https://planted-shell.invalid', GIT_CONFIG_NOSYSTEM: '1' };
+    PI_CODING_AGENT_DIR: join(home, '.pi', 'agent'), ANTHROPIC_BASE_URL: 'https://planted-shell.invalid', GIT_CONFIG_NOSYSTEM: '1' };
   for (const key of Object.keys(env)) {
     if (/^(GIT_DIR|GIT_WORK_TREE|GIT_CONFIG_GLOBAL|XDG_CONFIG_HOME)$/i.test(key)) delete env[key];
   }
@@ -108,6 +108,73 @@ function hooks(command = process.execPath, path = cli) {
 }
 
 describe('mc status', { concurrency: true }, () => {
+  test('pi absent, disconnected, and connected with a stopped proxy', async t => {
+    const { home, run, report } = await setup(t);
+    const file = join(home, '.pi', 'agent', 'settings.json');
+    assert.match(await report(0, false), /^pi: no .*not found/m);
+    put(file, { packages: ['npm:billion-context'] });
+    assert.ok((await report(0, false)).includes(`pi: no (${file})`));
+    put(file, {});
+    await run(['on', 'pi'], 0);
+    const out = await report(1, false);
+    assert.ok(out.includes(`pi: yes (${file})`));
+    assert.match(out, /down.*next pi session/i);
+  });
+
+  test('pi status reports settings problems without edits, and on replaces a moved helper', async t => {
+    const { home, root, run, record, report } = await setup(t, 'up');
+    const file = join(home, '.pi', 'agent', 'settings.json');
+    const project = join(root, '.pi', 'settings.json');
+    const helper = join(dirname(cli), 'pi-extension.ts');
+    put(file, {});
+    await run(['on', 'pi'], 0);
+    assert.match(await report(0, false), /^pi: yes/m);
+    const old = join(home, 'old', 'pi-extension.ts');
+    for (const path of [file, record()]) put(path, readFileSync(path, 'utf8').replace(JSON.stringify(helper), JSON.stringify(old)));
+    assert.match(await report(1, false), /Missing pi extension .*mc on pi/i);
+    await run(['on', 'pi'], 0);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { extensions: [helper] });
+    await report(0, false);
+    put(file, { extensions: [helper, `-${helper}`] });
+    assert.match(await report(1, false), /override/);
+    put(file, { extensions: [helper, '!*.ts', `+${helper}`] });
+    await report(0, false);
+    put(project, { extensions: ['!**/pi-extension.ts', `-${helper}`] });
+    await report(0, false);
+    put(project, { extensions: [helper, '!**/pi-extension.ts'], packages: ['npm:billion-context'] });
+    const out = await report(1, false);
+    assert.ok(out.includes(project));
+    assert.match(out, /override/);
+    assert.match(out, /pi remove npm:billion-context --local/);
+    put(project, '{planted');
+    assert.match(await report(1, false), /invalid JSON.*repair/);
+    unlinkSync(project);
+    put(file, '{planted');
+    assert.match(await report(1, false), /invalid JSON.*repair/);
+    put(file, {});
+    assert.match(await report(1, false), /Missing pi extension entry.*mc on pi/);
+    unlinkSync(file);
+    assert.match(await report(1, false), /Missing pi extension entry.*mc on pi/);
+    await run(['on', 'pi'], 0);
+    await report(0, false);
+    await run(['off', 'pi'], 0);
+    assert.match(await report(0, false), /^pi: no/m);
+  });
+
+  test('pi never prints secrets in settings entries, overrides or removal advice', async t => {
+    const { home, run, report } = await setup(t, 'up');
+    const file = join(home, '.pi', 'agent', 'settings.json');
+    const helper = join(dirname(cli), 'pi-extension.ts');
+    put(file, {});
+    await run(['on', 'pi'], 0);
+    const url = 'https://alice:planted-password@example.org/billion-context/index.ts';
+    put(file, { extensions: [helper, url, '*planted-token*', '**/index.ts'], packages: [url, 'git:example.org/org/billion-context#planted-ref'] });
+    // run() rejects "planted" anywhere in stdout or stderr, including on failure.
+    assert.match(await run(['on', 'pi'], 1), /extensions\[1\]/);
+    assert.match(await report(1, false), /override/);
+    await run(['off', 'pi'], 0);
+  });
+
   test('no files at all reports defaults without contacting the real default port', async t => {
     const { report, config, root, port } = await setup(t);
     unlinkSync(config);

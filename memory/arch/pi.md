@@ -2,10 +2,10 @@
 
 Part of the spec; index in [SPEC.md](../SPEC.md).
 
-**Where.** `src/pi-extension.ts` (the helper extension, runs inside pi), `src/pi.ts` (reads labels and bodies in the proxy), `forwardCodex` in `src/proxy.ts`, `src/engine/responses.ts` (the Codex format), `src/codex-loop.ts` (joins the rounds).
+**Where.** `src/pi-extension.ts` (the helper extension, runs inside pi), `src/pi.ts` (reads labels and bodies in the proxy), `forwardCodex` in `src/proxy.ts`, `src/engine/responses.ts` (the Codex format), `src/codex-loop.ts` (joins the rounds), `src/connect.ts` and `src/pi-entries.ts` (`mc on pi`, `mc off pi`).
 Why pi uses the proxy: [ADR 0005](../adr/0005-pi-through-the-proxy.md). Facts about pi and Codex: plan P5 in [spec_impl.md](../spec_impl.md).
 
-**Built so far:** forwarding, folding and sessions, tested against a fake Codex server only. `mc on pi` is step 6 of P5.
+**Built so far:** everything but the live test (step 7 of P5): it has run against a fake Codex server only.
 
 ## Design
 
@@ -16,6 +16,17 @@ Why pi uses the proxy: [ADR 0005](../adr/0005-pi-through-the-proxy.md). Facts ab
 - **Only the path `/codex/responses`** goes to the Codex upstream (`https://chatgpt.com/backend-api`, or `mc serve --codex-upstream`). Everything else goes where it went before.
 - **WebSocket** is refused with 426, and pi falls back to HTTP.
 - **Conversations** have a `prompt_cache_key`; they are decoded from zstd and sent as plain JSON. **Summary requests** have neither that nor `session-id`, and keep their bytes.
+
+## Connecting
+
+- **`mc on pi`** adds one string, the full path of `src/pi-extension.ts`, to `extensions` in `settings.json` of pi's agent directory (`PI_CODING_AGENT_DIR` or `~/.pi/agent`), for all projects. **`mc off pi`** removes only that string.
+  The record is the one of [claude-code.md](claude-code.md), in the same folder; its name is the hash of `pi`, a zero byte and the settings path, so it is never taken for a project.
+- pi rewrites its settings file often, so an exact restore is rare and removing our entry is the usual case. Both sides take pi's lock, the directory `settings.json.lock`. A lock that stays is reported, never broken.
+- **Open pi sessions** load the extension with `/reload`, but need a restart after `mc off pi`: cached model addresses keep pointing to the proxy.
+- **billion-context enabled in pi** makes `mc on pi` refuse before it writes, and `mc status` report a problem. The rule is: when in doubt, refuse. We do not copy pi's resolver.
+  - Personal settings are judged alone, because the connection is for all projects. The current project's settings can add a problem, never remove one.
+  - Every `packages` entry counts, duplicates too, because a project entry with `autoload: false` can make pi keep both. Local packages and extension folders are searched for a contained copy.
+- Messages name the file and the index of an entry, never its value: an address can contain a password.
 
 ## Folding
 
@@ -63,9 +74,11 @@ The engine, prompt, tools and limits are those of [compression.md](compression.m
 - **Rebuilding a changed item from its original** sent removed text again, twice: a partly folded opening message, and a clipped answer with inline `<think>` text. Hence the rendering rule above.
 - **The kernel protects every part that shares the opening message's `wireIndex`**, so only its first part keeps one.
 - **Recognising messages by content alone** let a sleeping fold of `read(A) → X` wake on a branch that held `read(B) → X` and `read(A) → Y`; the new result never reached Codex. Hence the call IDs.
+- **Known limits of the check:** a copy that pi skips because of `.gitignore`, or whose filter excludes every extension, is still refused. `mc status` can miss that another package switched our helper off, and can
+  report a false override when a project names our helper in other letter case.
 - **pi decides retries from the error text.** A lost connection to Codex names its error code, so pi may retry that one, as it would without the proxy.
 
 ## Tests
 
 `tests/pi.test.ts` runs the installed pi with a temporary agent directory, an invented login, a fake Codex server and a guard that blocks every other connection. It is skipped when
-pi is not installed. `tests/proxy.test.ts` covers the refusals, `tests/pi-compress.test.ts` the folding, `tests/pi-sessions.test.ts` the sessions.
+pi is not installed. `tests/proxy.test.ts` covers the refusals, `tests/pi-compress.test.ts` the folding, `tests/pi-sessions.test.ts` the sessions, `tests/connect-pi.test.ts` connecting.

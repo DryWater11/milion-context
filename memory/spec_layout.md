@@ -33,7 +33,8 @@ renamed.
 | `src/codex-loop.ts` | Joins Codex rounds into one streamed reply | `codexLoop` | [pi.md](arch/pi.md) |
 | `src/config.ts` | The config files: read, validate, resolve per project and model, edit | `createConfig`, `UsageError` | [config.md](arch/config.md) |
 | `src/settings.ts` | The settings and their defaults | `defaults`, `Settings` | [config.md](arch/config.md) |
-| `src/connect.ts` | `mc on` and `mc off`: edits Claude Code's settings and keeps the record to undo it | `connect`, `connectionStatus` | [claude-code.md](arch/claude-code.md) |
+| `src/connect.ts` | `mc on` and `mc off`: edits the settings of Claude Code or pi and keeps the record to undo it | `connect`, `connectionStatus`, `connectPi`, `piStatus` | [claude-code.md](arch/claude-code.md), [pi.md](arch/pi.md) |
+| `src/pi-entries.ts` | Reads the entries of pi's settings: packages, extensions, patterns | `packages`, `exclusion`, `billion` | [pi.md](arch/pi.md) |
 | `src/status.ts` | `mc status`: connection, proxy, config files, problems | `reportStatus` | [claude-code.md](arch/claude-code.md) |
 | `src/lifetime.ts` | `mc start`, `mc stop` and `mc ui`; asks the running proxy who it is | `start`, `stop`, `status`, `openUI` | [lifetime.md](arch/lifetime.md) |
 | `src/control.ts` | The control address `/_mc/` inside the proxy; serves the page and its data | `control`, `reserved`, `loadPage` | [lifetime.md](arch/lifetime.md) |
@@ -74,6 +75,7 @@ renamed.
 | `tests/serve.test.ts` | Runs `mc serve` as a process: options, taken port, log content, upstream proxy, stopping | — | [forwarding.md](arch/forwarding.md) |
 | `tests/config.test.ts` | Config files, precedence, project search, `mc config`, overlapping projects | — | [config.md](arch/config.md) |
 | `tests/connect.test.ts` | `mc on` and `mc off` over settings files, failed writes, worktrees, the start hook | — | [claude-code.md](arch/claude-code.md) |
+| `tests/connect-pi.test.ts` | `mc on pi` and `mc off pi`: settings, lock, every form of billion-context, the installed pi | — | [pi.md](arch/pi.md) |
 | `tests/status.test.ts` | `mc status` over settings, records, config and proxy states | — | [claude-code.md](arch/claude-code.md) |
 | `tests/lifetime.test.ts` | Start, stop, the control address and the logs, with real background proxies | — | [lifetime.md](arch/lifetime.md) |
 | `tests/ui-access.test.ts` | Who may read the page and its data | — | [web-ui.md](arch/web-ui.md) |
