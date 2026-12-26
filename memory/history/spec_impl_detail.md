@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · Fix · Config tests that failed in full runs
+
+- **Summary:** `tests/config.test.ts` no longer fails with `Cannot destructure property 'socket' of 'parser.deref(...)'`.
+- **Changes:** `tests/config.test.ts`; [spec_test.md](../spec_test.md).
+- **Cause:** Node's fetch starts a real four-second timer on an idle connection. Reusing the connection while a test mocks `setTimeout` cancels it through the mocked `clearTimeout`, which does nothing, so it fires after the parser was collected.
+- **Decisions:** the three tests that mock the timer let the test proxy close each connection after one request. No assertion or limit changed.
+- **Results:** with forced garbage collection the old file failed 3/3 and the new one passed 5/5 (builder's runs); three full runs in a row passed.
+
 ## 2026-12-26 · P5 step 5 · pi sessions
 
 - **Summary:** pi's folds survive a restart, `/fork`, `/tree`, `/compact` and a model switch, pi's automatic compaction is off while our proxy handles the session, and session lists show the harness.

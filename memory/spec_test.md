@@ -57,5 +57,4 @@ needs a row in [spec_differences.md](spec_differences.md) and a named entry in t
 
 1. Writing through a symbolic link (`mc config`, `mc on`) is not tested on the user's machine: Windows refuses to create file links there (`EPERM`).
 2. The 10-second limit of `mc start` is not tested.
-3. `tests/config.test.ts` can fail under load with `Cannot destructure property 'socket' of 'parser.deref(...)' as it is undefined.` (seen twice, 2026-12-26; the runs after it passed). Likely cause: the two "stalled" tests mock `setTimeout` while Node's `fetch` has a timer running. Not fixed.
-4. Under heavy load `tests/config.test.ts` and `the page lists agent activity and deletes only by full ID, with confirmation for recent use` in `tests/session-commands.test.ts` failed once (2026-12-26, five other test and Claude Code runs beside them); the full run after it passed. The second got the project's folder name instead of its path. Cause not looked for.
+3. Under heavy load `the page lists agent activity and deletes only by full ID, with confirmation for recent use` in `tests/session-commands.test.ts` failed once (2026-12-26, five other test and Claude Code runs beside them); the full run after it passed. It got the project's folder name instead of its path. Cause not looked for.

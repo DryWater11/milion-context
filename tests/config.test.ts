@@ -220,7 +220,7 @@ describe('scoped files', { concurrency: true }, () => {
   });
 });
 
-async function setupProxy(t: TestContext) {
+async function setupProxy(t: TestContext, { mockTimers = false } = {}) {
   const { home, global: globalFile, cli, sub } = files(t);
   const root = join(home, '.local', 'share', 'milion-context');
   const warnings: string[] = [];
@@ -244,6 +244,8 @@ async function setupProxy(t: TestContext) {
   const upstream = createUpstream(await listen(fake));
   const proxy = createProxy(upstream, () => {}, m => warnings.push(m), root, createConfig(home).resolve);
   t.after(() => { proxy.close(); proxy.closeAllConnections(); upstream.destroy(); fake.close(); fake.closeAllConnections(); });
+  // On reuse, undici would try to cancel a real parser idle timer with the mocked clearTimeout.
+  if (mockTimers) proxy.maxRequestsPerSocket = 1;
   const url = new URL('/v1/messages', await listen(proxy));
   async function send(id: string, cwd?: string, lane = 'main', pause?: () => Promise<void>) {
     const seen: string[] = [];
@@ -317,7 +319,7 @@ test('incomplete project discovery keeps known scopes usable and refuses a missi
 
 for (const rootCheck of [false, true]) test(rootCheck ? 'stalled root checks do not block global config'
   : 'two stalled lookups cannot turn an undiscovered config scope into a 404', { timeout: 5000 }, async t => {
-  const { page, send, project } = await setupProxy(t);
+  const { page, send, project } = await setupProxy(t, { mockTimers: true });
   const paths = new Set<string>();
   for (const id of ['one', 'two', 'three']) {
     const cwd = project(id, { modelContextLimit: 32000 });
@@ -381,7 +383,7 @@ test('a project search error replaces editable config with a safe read-only view
 });
 
 test('project read timeouts hold their slots and cannot cause a late save', { timeout: 5000 }, async t => {
-  const { page, send, project } = await setupProxy(t);
+  const { page, send, project } = await setupProxy(t, { mockTimers: true });
   const cwd = project('slow', { modelContextLimit: 32000 });
   (await send('slow', cwd)).check(32000);
   const scope = (await page()).scopes[1]!.id;
