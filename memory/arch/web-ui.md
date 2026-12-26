@@ -48,7 +48,7 @@ Part of the spec; index in [SPEC.md](../SPEC.md).
 - **Project roots are looked up without blocking.** A path on a disconnected share would stall every streamed reply. At most two lookups run at once, shared by all readers; a list waits 500 ms, then shows the folder's name.
 - **State files are read in a worker thread, one at a time.** Parsing a 50 MB session in the proxy's thread would stall replies, and several at once could exhaust its memory. Even one block's originals load the whole state.
 - **A merged block has no originals of its own**: `capture` sees only what was still visible at the fold. `savedDetail` collects them from the child blocks. A fixture with an invented archive hid this, so test merges through the engine.
-- **A block summary cannot be recognised by its text.** `render` in `src/engine/host.ts` notes which sent part belongs to which block. That code prepares what the model receives: after a change there, compare the bodies with the version before.
+- **A block summary cannot be recognised by its text.** `render` in `src/engine/anthropic.ts` notes which sent part belongs to which block. That code prepares what the model receives: after a change there, compare the bodies with the version before.
 
 ## Tests
 

@@ -7,6 +7,14 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-26 · P5 step 3 · Splitting the format out of the engine host
+
+- **Summary:** the engine host no longer knows the Anthropic format. Claude Code's requests are unchanged.
+- **Changes:** new `src/engine/anthropic.ts`; `src/engine/host.ts`, `src/engine/inject.ts`, `src/engine/status.ts`; [compression.md](../arch/compression.md), [web-ui.md](../arch/web-ui.md), [spec_layout.md](../spec_layout.md).
+- **Decisions:** one `Format` object per request, passed to `beginWith`; `begin` stays as the Anthropic shortcut, so no caller or test changed. Cache marks stay inside the Anthropic format.
+- **Results:** the step's tests 111/111 with unchanged tests and fixtures. typecheck 0 errors; lint 0 findings; tests 385/387, 0 failures, 2 skipped; kernel tests 1706/1706.
+- **Issues and follow-ups:** budget measurement, image preparation and the sent-context capture still read Anthropic messages; step 4 gives them a Codex equivalent. The review had no findings.
+
 ## 2026-12-26 · P5 step 2 · Forwarding Codex requests
 
 - **Summary:** pi's Codex requests can go through the proxy with the helper extension. Nothing is folded yet.

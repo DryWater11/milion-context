@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
-  ACP_CACHE_TOOL, BLOCKED_REF, VIABLE_RANGE_MIN_TOKENS, buildStatusReport, countMessageTokens, coveredMessageIds,
+  BLOCKED_REF, VIABLE_RANGE_MIN_TOKENS, buildStatusReport, countMessageTokens, coveredMessageIds,
   contentStoreStats, defaultCountTokens, formatRanges, refForRaw,
   type CompressionCore, type CompressionState, type MessageContentStore,
   type Config, type CoreMessage, type NudgeDecision, type StatusReportOptions,
 } from '#acp-kernel';
-import { extractSystem, type AnthropicRequestBody } from '#acp-kernel/wire';
 import { readUsage, type Reply } from './cache.ts';
 import { liveRanges } from './receipt.ts';
 import { coverage, type RestoreStats } from './restore.ts';
@@ -132,8 +131,7 @@ interface Context extends Partial<RestoreStats> {
   view: CoreMessage[];
   msgs: CoreMessage[];
   billed: number;
-  body: AnthropicRequestBody;
-  images: boolean;
+  overhead: () => number;
   analysis: ReturnType<typeof createAnalysis>;
   measuredAt?: number;
   failures?: number;
@@ -218,11 +216,8 @@ function deadSpans(refs: string[]) {
   return spans.slice(0, 8).join(', ') + (spans.length > 8 ? ` (+${spans.length - 8} more)` : '');
 }
 
-function billing({ billed, body, view, measuredAt, images }: Context) {
-  // Reference overhead includes acp_cache and the 735-character serialized
-  // acp_read_original_image schema plus its comma (736 ASCII chars = 184 tokens).
-  const tools = defaultCountTokens(JSON.stringify([...(body.tools ?? []), ACP_CACHE_TOOL])) + (images ? 0 : 184);
-  const estimate = view.reduce((s, m) => s + tokens(m), defaultCountTokens(extractSystem(body.system) ?? '') + tools);
+function billing({ billed, overhead, view, measuredAt }: Context) {
+  const estimate = view.reduce((s, m) => s + tokens(m), overhead());
   const age = measuredAt === undefined ? 0 : Math.round((Date.now() - measuredAt) / 60_000);
   let line = `BILLED INPUT (upstream usage): ${billed} tok`;
   if (age >= 2) line += `, measured ${age}m ago`;

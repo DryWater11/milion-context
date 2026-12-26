@@ -12,8 +12,9 @@ renamed.
 | `src/claude-code.ts` | Reads Claude Code's requests: which are compressed, the session key, the session's label | `route`, `uncompressible`, `sessionLabel` | [claude-code.md](arch/claude-code.md) |
 | `src/pi.ts` | Reads pi's Codex requests in the proxy: labels, body, summary or conversation | `labels`, `codexBody` | [pi.md](arch/pi.md) |
 | `src/pi-extension.ts` | The helper extension inside pi: starts the proxy, sets the address, labels requests | default export | [pi.md](arch/pi.md) |
-| `src/engine/host.ts` | The engine host: session state, folding, running our tools | `createEngine` | [compression.md](arch/compression.md) |
-| `src/engine/inject.ts` | The prompt, the tool list and the nudges added to a request | `inject`, `createNudge`, `isOwnTool` | [compression.md](arch/compression.md) |
+| `src/engine/host.ts` | The engine host: session state, folding, running our tools; the `Format` interface | `createEngine`, `Format` | [compression.md](arch/compression.md) |
+| `src/engine/anthropic.ts` | The Anthropic format: conversion, prompt and tools in the request, cache marks, round records | `anthropic` | [compression.md](arch/compression.md) |
+| `src/engine/inject.ts` | The prompt, the tool list and the nudges, for any format | `prompt`, `ownTools`, `createNudge`, `isOwnTool` | [compression.md](arch/compression.md) |
 | `src/engine/budget.ts` | The context size given to the kernel: reported usage or an estimate | `createBudget` | [compression.md](arch/compression.md) |
 | `src/engine/cache.ts` | Cache use per reply, the split of misses and fold payback | `readUsage`, `cacheReport` | [web-ui.md](arch/web-ui.md) |
 | `src/engine/marks.ts` | Keeps cache marks stable and within the limit of 4 | `createMarks` | [compression.md](arch/compression.md) |
