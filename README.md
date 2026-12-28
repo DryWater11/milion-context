@@ -4,6 +4,10 @@ A local proxy that lets Claude Code and pi's Codex models manage their own conte
 
 milion-context uses [acp-kernel](https://github.com/ranxianglei/acp-kernel) and code adapted from [billion-context](https://github.com/ranxianglei/billion-context), both by ranxianglei. The compression engine is vendored unchanged from billion-context `v0.1.219`. See [how compression works](docs/how-it-works.md).
 
+## Use at your own risk
+
+This is an experimental proxy. It changes client settings, rewrites the conversation history sent to the model, and stores original conversation content locally. Summaries can omit important details. Try it on a non-critical project first, and use the disconnect commands below to switch back.
+
 ## Getting started
 
 Tested on Windows 11. You need Node.js 24.5 or newer and a working Claude Code or pi installation. For pi, sign in to Codex and use an `openai-codex` model; other pi providers are unaffected. Disconnect billion-context for the client you want to switch before enabling milion-context.
