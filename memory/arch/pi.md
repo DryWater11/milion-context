@@ -35,7 +35,7 @@ The engine, prompt, tools and limits are those of [compression.md](compression.m
   annotations and part structure.
 - **Untracked items** (tool declarations, `configuration_update`) keep their place; those inside a folded range follow its summary.
 - **Rounds.** After 10 rounds the reply ends as `completed`: `incomplete` makes pi compact and send the request again. Everything visible after a harness call is held until our `[ACP]` lines are out, so pi gets items in Codex's order.
-- **The terminal event ends a reply**, not the end of the connection. A last event without its blank line counts, incomplete JSON does not.
+- **The terminal event ends a reply**, not the end of the connection. pi gets its answer at once; the proxy reads the rest for up to 1 s so that the connection can be reused, then closes it. A last event without its blank line counts, incomplete JSON does not.
 - **Encrypted reasoning** is counted at a quarter token per character until usage arrives; then the unexplained input is shared among the reasoning items of that request. The shares are kept in memory for 20 sessions,
   so after a restart the estimate is used until the next reply. Requests with encrypted reasoning do not train the image rate or the text ratio.
 - **Removed reasoning.** Codex reports reasoning it left out in `input_transformations`. Those items count as 0 tokens and give a fold no saving. From GPT-6.2 on it removes reasoning that follows an edit of
@@ -43,7 +43,7 @@ The engine, prompt, tools and limits are those of [compression.md](compression.m
   Measured live on 2026-12-26 with GPT-6.3 Astra and GPT-6.2 Sol, small sessions: right after a fold all encrypted reasoning in the request was removed (2 of 2, 3 of 3), and it stayed removed; a nudge that left the
   history cost 1 of 2 items without any fold.
 - **Accuracy of sizes**, same runs, on ordinary TypeScript: the sum per message is 14–27% too high before the first usage arrives, mostly within 6% after it, 19% too high once right after a fold, and 15–44% too high in the
-  first request after a restart, when the reasoning shares are gone. The estimate of a whole request counts characters and is 2–3.5 times too high on purpose; it is used only when there is no usable report.
+  first request after a restart, when the reasoning shares are gone. The character bound is 2–3.5 times too high on purpose. For an unreported send, save a token estimate of the folded request instead: scaled local text, known reasoning shares where available and image reserve, capped by the bound. A retry uses that estimate until usage arrives. Older saves without it still fall back to the bound.
 
 ## Subagents
 
@@ -86,6 +86,38 @@ Found on 2026-12-26 with pi 1.11.0. "Live" means tested against Codex on GPT-6.3
 - If an extension fails to load or a handler throws, pi reports it and goes on without it (docs).
 - pi rewrites its own `settings.json`, so an exact restore by `mc off pi` will be rare; removing only our entry is the usual case.
 - The kernel converts this format: `responsesToCore` and `coreToResponses` in `vendor/acp-kernel/src/wire/responses.ts`.
+
+### Codex connection resets
+
+Investigation, 2026-12-29. Compared saved session state, pi transcripts and `~/.local/share/milion-context/logs/` for December 26–29. Two different populations:
+
+- **Context chart, all 97 saved pi sessions.** All 23 readings above 256,000 followed an interrupted send (22 stopped, one client abort). The largest reported input was 177,626. In `01a2b74a` the chart went from 146,736 to 516,766 to 113,848 without a fold: the middle point was a character bound after a reset, not a bill. The retry estimate and chart correction are separate from the network issue.
+- **Regular traffic, session prefixes starting with `01`.** 38 of 2,243 requests (1.69%) stopped with 409 and an adjacent `Codex connection failed: ECONNRESET` warning. Each had a later successful request of the same byte length in that session, consistent with recovery, not proof of identical bodies. Outside this set, automated run `p31-s11` had four consecutive failures without a matching success.
+
+Failures clustered near 1.5–1.6 s and 5 s. In `01a2bd17` three consecutive sends of 1,439,128 bytes failed after 5.13–5.17 s each. Repeated resets make a single stale socket an incomplete explanation. The path was pi → milion-context → sing-box on `127.0.0.1:10808` → Codex. The old logs cannot tell which hop reset the connection or whether a socket was reused. A local 409 is not evidence that Codex returned 409. See [forwarding.md](forwarding.md) for the new `network` fields and [Deferred](../spec_impl.md#deferred) for the next check.
+
+Second pass, 2026-12-29 evening, still without `network` data (the proxy had run since December 26):
+
+- **Counts:** 70 failures in 5,224 regular requests (1.3%). 45 took under 2 s, none under 1.4 s, spread over 29 sessions. 15 took 5.0 to 5.2 s, in 4 sessions; 14 of those 15 fell between 16:22 and 17:37 UTC on December 28. One further failure was `TLS_ALERT_BAD_RECORD_MAC`, not a reset.
+- **Stale sockets look unlikely:** 1.2% failed within 1 s of the last success and 1.1% after 1 to 3 s. In a probe with our agent settings, 36 of 36 sockets worked again after 0 to 45 s idle. Longer gaps were not probed.
+- **Body size and concurrency** show no steady trend.
+- **sing-box answers CONNECT in 1 to 6 ms, before it has reached the target.** A failure behind it can therefore only show up as a closed connection, which Node also reports as `ECONNRESET`.
+- **Not reproduced:** 0 of 150 fresh TLS handshakes to `chatgpt.com` failed, 0 of 150 to `api.anthropic.com`. They took 1.0 s at the median, 5.5 s at most. No request body or login was sent, so failures after the request are not covered.
+
+Third pass, 2026-12-30, with `network` data: 20 resets in 2,113 pi requests (0.95%) after the restart of 2026-12-29 20:47.
+
+- **Every reset hit a new connection, after TLS was ready and before any reply header:** `reused: false` and `phase: waiting` in 20 of 20. 14 came 548 to 630 ms after connecting, the others up to 3.0 s. 12 were reported as an error, 8 as a plain close.
+- **Our proxy never reused a Codex connection** (fixed 2026-12-30, not yet run live). `codexLoop` left the stream at the terminal event, which destroyed the socket before the reply had ended. In a local test 4 requests in a row used 4 sockets. So stale sockets are ruled out, and each request paid for a new tunnel and TLS (0.92 to 2.0 s in the 20 failures).
+- **Not known:** which hop resets, and whether reuse would lower the rate. Since the fix, successful requests log `connection`, so the two can be compared.
+- **Context was safe:** after all 20 the next input was larger than the last one before, and all but 3 tokens of that earlier input came from the cache.
+
+**A reset can cut real context, not only distort the chart** (found 2026-12-29). An unanswered send leaves only the character bound as context size. On the retry the kernel took that for a nearly full context (at least 95% of
+`modelContextLimit`) and ran `emergency-truncate`: tool results outside the last 3 messages keep their first and last 2,000 characters. `emergencyTruncateLatch` in `state.json` repeats the cuts on every request until the next fold. pi's own history stays whole.
+
+- **Evidence:** after 19 resets without a fold, the input Codex reported fell by 8K to 68K tokens and most of the cache was lost. `01a2bd28` has 7 clips and no fold.
+- **Reproduced** with a fake Codex: before the estimate fix the retry clips 11 results (470 KB to 102 KB), with it none.
+- **Claude Code's path did the same** (10 results, 452 KB to 117 KB), and so did a session saved by the old code right after a failed send.
+- **Fixed for both:** an estimate can no longer cause cuts, and cuts in older saves are dropped when loaded. See [compression.md](compression.md).
 
 ## Invariants
 

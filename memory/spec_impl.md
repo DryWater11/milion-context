@@ -6,6 +6,18 @@
 
 ## History
 
+**2026-12-30 · Fix · Codex connections are reused**
+- The proxy closed the connection after every pi reply, so each request paid for a new tunnel and TLS, usually about 1 s. It now reads the rest of the reply for up to 1 s and reuses the connection. pi does not wait for this.
+- Successful Codex requests log `connection` (`reused`, `connectMs`). Tests 554/556, 0 failures, 2 skipped, typecheck and lint clean. Not yet run live.
+
+**2026-12-29 · Fix · Lost replies no longer cut tool results**
+- After a connection failure the size was only an estimate, often several times too high, and the kernel cut old tool results to their first and last 2,000 characters until the next fold. Now only a size the API reported can cut. Cuts in older saves are dropped when loaded.
+- billion-context 0.1.219 has the same flaw in its code. Tests 552/554, 0 failures, 2 skipped, kernel tests 1706/1706, typecheck and lint clean. Not yet run in the live proxy.
+
+**2026-12-29 · Fix · Codex retry estimates and upstream diagnostics**
+- Retries use local token estimates instead of character bounds. Charts prefer reported input and label estimates. Codex network failures log phase, code, socket reuse and round duration.
+- Tests 546/548 with 2 skipped, typecheck and lint clean. The source of the resets remains open.
+
 **2026-12-26 · P3 · Daily use, M2 closed, end of genesis**
 - `mc on`, `mc off`, `mc status`, `mc config`, `mc sessions` and the start hook are built, and the tests behind success criteria 2, 4 and 5 pass. Tests 544/546, 0 failures, 2 skipped, typecheck and lint clean.
 - The user closed M2 without the trial week in its criteria. Claude Code and pi still use billion-context; the week is now an open-ended observation under Deferred.
@@ -38,26 +50,15 @@
 - A fold near the start of a session dropped the connector tools Claude Code declares in a system message. The message now moves to the next place the API accepts.
 - Checked in a real session: 5 of 5 tool definitions stay through two folds (0 of 5 before). Tests 371/373, 0 failures, 2 skipped.
 
-**2026-12-26 · Fix · Fold receipt names what stays visible**
-- The `[ACP]` line blamed "unrecoverable media" and cited billion-context issues; usually the message kept is the one in which Claude Code declares tools. It now says that.
-- Found: after such a fold the kernel can drop those tool declarations from the request. Fixed in the entry above.
-- Tests 371/373 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
-
-**2026-12-25 · Fix · Background proxy survives a closed stderr**
-- A kernel warning written after `mc start` had closed the proxy's stderr ended the proxy, and with it all running sessions.
-- In the background, console output now goes to the log. Tests 370/372 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
-
-**2026-12-25 · P4 · Web UI, M3 complete**
-- `mc ui` opens a local page served by the proxy: sessions, what a session's context holds, settings and logs. Sessions can be deleted and settings changed there.
-- What the model receives is unchanged: five invented conversations gave byte for byte the same requests as before.
-- A live test follows a real Claude Code session in all four views; all 5 live tests pass. The user approved the page.
-- Tests 370/372 with 2 skipped, kernel tests 1706/1706, typecheck and lint clean.
-
 ## Plans
 
 (none)
 
 ### Deferred
+
+- **Identify the cause of pi/Codex connection resets** (user, 2026-12-29). [Investigation](arch/pi.md#codex-connection-resets): 20 resets in 2,113 pi requests (0.95%), all on new connections just after TLS, before any reply. They no longer harm the context.
+  After a restart with connection reuse, compare the reset rate of reused and new connections (`connection` and `network` in the log) with 0.95%. A reused connection that went stale would show as `reused: true` with a short `elapsedMs`.
+  Which hop resets is unknown; sing-box logs with matching times would show it.
 
 - **Observe daily use without billion-context** (user, moved here from P3 step 7 on 2026-12-26 17:48; no end date). M2 was closed without it, so replacing billion-context in daily work is not proven yet.
   To start: remove billion-context with its own command, then run `mc on` where wanted. `mc` is on the PATH and `upstreamProxy` is set.

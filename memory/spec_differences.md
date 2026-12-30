@@ -47,6 +47,7 @@ billion-context gets these wrong; copying it would copy the bug. When a newer ve
 | Overlapping requests: the reply that ends last sets the context size | Only the newest request's reply does |
 | Shrinks an image in a protected message, whose note then names a reference that cannot be read | Sent unshrunk |
 | Reports 0 tokens at the start of each reply, so Claude Code's context size drops to 0% until the reply ends | The start carries the whole context size as `input_tokens`, which the end replaces |
+| After a request without a reported size, such as a connection failure, cuts large tool results because of an estimate that can be several times too high | Cuts only on a size the API reported |
 
 ## About the reference
 

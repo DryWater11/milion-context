@@ -131,7 +131,7 @@ export async function codexLoop<B>({ turn, send, write, onFailure, onTerminal }:
     };
     let created = false;
     let terminal: Event | undefined;
-    // Leaving the iterator closes even a provider that keeps sending heartbeats.
+    // After the loop, sse() reads the rest briefly for reuse, then closes even a provider that keeps sending heartbeats.
     for await (const { raw, event } of sse<Event>(reply, true, onTerminal)) {
       if (!event) {
         if (created) await write(raw);

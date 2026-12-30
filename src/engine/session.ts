@@ -35,7 +35,7 @@ export function snapshot(s: Session) {
   // ordinary inactive blocks. Only folded reasoning needs a type remembered.
   const state = s.dormant.length ? { ...s.state, blocks: [...s.state.blocks, ...s.dormant] } : s.state;
   const reasoningIds = s.reasoningIds.size ? [...new Set(state.blocks.flatMap(b => b.effectiveMessageIds.filter(id => s.reasoningIds.has(id))))] : [];
-  return { state, ...(reasoningIds.length && { reasoningIds }), archive: s.archive, emitted: [...s.emitted], measuredAt: s.measuredAt, held: s.held,
+  return { state, measuredCuts: true, ...(reasoningIds.length && { reasoningIds }), archive: s.archive, emitted: [...s.emitted], measuredAt: s.measuredAt, held: s.held,
     chain: s.chain, budget: s.budget.save(), marks: s.mark.save(), receipts: s.receipts.save(), nudge: s.nudge.save(),
     analysis: s.analysis.save(), ...(s.contentStore && { contentStore: s.contentStore }) };
 }
@@ -57,6 +57,8 @@ export function hydrate(data: Snapshot) {
       ![analysis?.usage, analysis?.folds, analysis?.offers, analysis?.harvest, budget?.ratios, marks?.pinned, marks?.ours].every(Array.isArray)) {
     throw new Error('Invalid session shape');
   }
+  // Older saves can hold cuts made on an estimate. Send those results whole again; a measured full context cuts them anew.
+  if (!data.measuredCuts) delete state.emergencyTruncateLatch;
   const s = newSession(contentStore);
   s.budget.restore(data.budget);
   s.mark.restore(data.marks);

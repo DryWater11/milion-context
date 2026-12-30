@@ -238,7 +238,16 @@ function responseThinking(msgs: Messages, overhead: number, reserve: number) {
     }
     return shares.size ? shares : undefined;
   }
-  return { allocate, excluded };
+  function estimate(text: number, factor: number, shares?: Shares) {
+    // The sample already excludes removed items. Replace only the opaque part
+    // of retained items for which the last reply supplied a better size.
+    for (const item of items) {
+      const share = shares?.get(item.key);
+      if (share != null) text += share - (item.estimate - item.text);
+    }
+    return Math.round(text * factor + reserve);
+  }
+  return { allocate, excluded, estimate };
 }
 
 // Claude Code path of billion-context 0.1.219 effectiveTokenCount (server.ts) and cache-ledger.ts.
@@ -256,6 +265,7 @@ export function createBudget() {
   let stale = false;
   let credited = false;
   let outbound = 0;
+  let codexEstimate: number | undefined;
   let overhead = 0;
   let model: unknown;
   const ratios: number[] = [];
@@ -263,7 +273,7 @@ export function createBudget() {
   let sample: { images: number; text: number } | undefined;
   let learned: { cost: number; at: number } | undefined;
   function save() {
-    return { measured, lastUsage, usageUpper, stale, credited, outbound, overhead, model, ratios, factor, sample, learned,
+    return { measured, lastUsage, usageUpper, stale, credited, outbound, codexEstimate, overhead, model, ratios, factor, sample, learned,
       ...(needle && { needle, needleUpper }) };
   }
   function learn(tokens: number, { images, text }: { images: number; text: number }) {
@@ -315,7 +325,7 @@ export function createBudget() {
     },
     restore(data: ReturnType<typeof save>) {
       membership = pending = shares = undefined;
-      ({ measured, lastUsage, usageUpper, stale, credited, outbound, overhead, model, factor, sample, learned, needle, needleUpper = 0 } = data);
+      ({ measured, lastUsage, usageUpper, stale, credited, outbound, codexEstimate, overhead, model, factor, sample, learned, needle, needleUpper = 0 } = data);
       ratios.push(...data.ratios);
     },
     /** A new send makes the usage anchor stale without erasing it (session.ts usageAnchorCycleStale). */
@@ -345,6 +355,10 @@ export function createBudget() {
         membership = undefined;
         outbound = send.outbound;
         stale = lastUsage > 0 && outbound > 0;
+        // A retry may never get a bill. Count the folded wire copy, not one token
+        // per character; reuse known reasoning shares without training on estimates.
+        codexEstimate = wire ? Math.min(outbound, pending?.estimate(send.sample.text, factor, shares)
+          ?? Math.round(send.sample.text * factor + reserve)) : undefined;
         credited = false;
         sample = send.sample;
       }
@@ -353,6 +367,7 @@ export function createBudget() {
     resetUsage() {
       // The previous branch's bill is not an anchor for this branch.
       measured = lastUsage = usageUpper = outbound = 0;
+      codexEstimate = undefined;
       credited = stale = false;
       sample = undefined;
     },
@@ -385,11 +400,15 @@ export function createBudget() {
         if (send.sample) send.sample.text += previous.text - excluded.text;
         if (membership) needleUpper = membership.full - membership.projection.excluded(shares).upper;
         if (!(tokens > 0)) {
-          if (!lastUsage || stale || send.sample === sample) ({ outbound, sample } = send);
+          if (!lastUsage || stale || send.sample === sample) {
+            ({ outbound, sample } = send);
+            if (sample) codexEstimate = Math.min(outbound, pending.estimate(sample.text, factor, shares));
+          }
           return true;
         }
       }
       ({ outbound, sample } = send);
+      codexEstimate = undefined;
       measured = lastUsage = tokens;
       usageUpper = outbound;
       stale = credited = false;
@@ -417,7 +436,7 @@ export function createBudget() {
     /** Real tokens per locally counted one; 1 until measured. */
     factor: () => factor,
     baseline: () => measured,
-    status: () => stale ? outbound : measured,
+    status: () => credited ? measured : codexEstimate ?? (stale ? outbound : measured),
     count(body: Request, messages?: Messages) {
       const { upper: estimate, reserve, msgs } = measure(body, imageRate(), messages);
       let upper = estimate;
@@ -434,7 +453,7 @@ export function createBudget() {
         if (lastUsage > 0) return { tokenCount: lastUsage, tokenCountSource: 'usage' as const };
       }
       // Without a usable report, cap the previous send by the current history.
-      const tokenCount = outbound ? Math.min(outbound, upper) : 0;
+      const tokenCount = Math.min(codexEstimate ?? outbound, upper);
       return { tokenCount, tokenCountSource: 'estimate' as const };
     },
   };

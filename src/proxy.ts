@@ -27,6 +27,13 @@ export interface Completion {
   /** Upstream requests made for this one, and the session's active blocks, when it went through the engine. */
   rounds?: number;
   blocks?: number;
+  /** How the last Codex round got its connection, when it did not fail. */
+  connection?: { reused: boolean; connectMs: number };
+  network?: { code: string; phase: 'connect' | 'upload' | 'waiting' | 'response'; reused: boolean; elapsedMs: number;
+    /** Whether the socket reported an error, or just ended. */
+    closed: 'error' | 'end';
+    /** Time until the tunnel and TLS were ready; missing if they never were. */
+    connectMs?: number };
 }
 
 export function createProxy(upstream: Upstream, onComplete: (info: Completion) => void, warn: (message: string) => void = () => {}, root = dataRoot,
@@ -86,6 +93,10 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
     let reply: IncomingMessage | undefined;
     let finishedReply: IncomingMessage | undefined;
     let failed = false;
+    let network: Completion['network'];
+    let roundStart = start;
+    let connectMs: number | undefined;
+    let receivedHeaders = false;
     let completed = false;
     let release: (() => void) | undefined;
     let stopped = false;
@@ -97,9 +108,17 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       reply?.destroy();
     }
 
-    function fail(error: Pick<NodeJS.ErrnoException, 'code'>) {
+    function fail(error: Pick<NodeJS.ErrnoException, 'code' | 'syscall'>) {
       if (completed || failed || res.destroyed || res.writableEnded) return;
-      if (isCodex && engaged) return stop(new Error(`Codex connection failed: ${error.code ?? 'stream interrupted'}`));
+      if (isCodex && engaged) {
+        network = {
+          code: error.code && /^[A-Z0-9_]{1,64}$/.test(error.code) ? error.code : 'UNKNOWN',
+          phase: receivedHeaders ? 'response' : connectMs === undefined ? 'connect' : outgoing?.writableFinished ? 'waiting' : 'upload',
+          reused: outgoing?.reusedSocket ?? false, elapsedMs: Math.round(performance.now() - roundStart),
+          closed: error.syscall ? 'error' : 'end', ...(connectMs !== undefined && { connectMs }),
+        };
+        return stop(new Error(`Codex connection failed: ${error.code ?? 'stream interrupted'}`));
+      }
       failed = true;
       cancel();
       if (res.headersSent) return res.destroy();
@@ -146,7 +165,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
         status: res.headersSent ? res.statusCode : null, durationMs: performance.now() - start,
         bytesIn, bytesOut, outcome: failed ? 'upstream-error' : stopped ? 'stopped' : res.writableFinished ? 'complete' : 'client-abort',
         ...(session && safe(session) ? { session: session.slice(0, 8) } : {}),
-        ...engaged,
+        ...engaged, ...(network ? { network } : isCodex && receivedHeaders && connectMs !== undefined && { connection: { reused: outgoing!.reusedSocket, connectMs } }),
       });
     }
 
@@ -199,8 +218,20 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
       engaged!.rounds++;
       return new Promise<IncomingMessage>((resolve) => {
         if (completed) return;
-        outgoing = destination!.request(req, (response) => { if (accept(response)) resolve(response); },
-          Buffer.from(JSON.stringify(body)), true, isCodex);
+        roundStart = performance.now();
+        connectMs = undefined;
+        receivedHeaders = false;
+        outgoing = destination!.request(req, (response) => {
+          receivedHeaders = true;
+          if (accept(response)) resolve(response);
+        }, Buffer.from(JSON.stringify(body)), true, isCodex);
+        if (isCodex) outgoing.once('socket', socket => {
+          const ready = () => { connectMs = Math.round(performance.now() - roundStart); };
+          if (outgoing?.reusedSocket) ready();
+          else if ('secureConnecting' in socket && socket.secureConnecting) socket.once('secureConnect', ready);
+          else if (socket.connecting) socket.once('connect', ready);
+          else ready();
+        });
         outgoing.on('error', fail);
         capture?.(body);
       });
@@ -300,7 +331,7 @@ export function createProxy(upstream: Upstream, onComplete: (info: Completion) =
             await relayStream({ turn: claude, send, write }, first);
           } else {
             const onTerminal = () => {
-              // Iterator cleanup after a terminal event or [DONE] can itself cause ECONNRESET.
+              // The rest of the reply no longer matters: a failure or our own late close must not fail the request.
               finishedReply = reply;
               for (const stream of [reply, outgoing]) stream?.off('error', fail).on('error', () => {});
             };

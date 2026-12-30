@@ -25,6 +25,8 @@ state and pass it to forks; `src/store.ts` saves it, and `src/sessions.ts` lists
   keeps every start count that the end does not replace with a value above 0. So the end's `input_tokens` is at least 1.
 - The context size given to the kernel is the last reply's input tokens, cached ones included. When the last request got no usage report,
   it is an estimate of the body sent. A committed compress lowers it until the shorter request is sent.
+  The kernel cuts large results at 95% of `modelContextLimit` and repeats the cuts until the next fold. It ignores whether the size is an estimate, so `fold()` in `src/engine/host.ts` keeps estimates below that threshold: only a reported size can cut.
+  `measuredCuts` in a save says its cuts follow this rule; a save without it loses its cuts once, when loaded.
 - **Committing a compress.** Only a fold that shrinks the context is committed. A kernel rejection still commits the returned state, because it
   holds the dead references later nudges must avoid. Repeated failures arm the breaker, which tells the model to stop.
 - **Nudges** are a trailing user message in the request only. A nudged request answered with a 4xx takes back the "shown" stamps and holds nudges

@@ -125,10 +125,14 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const reasoning = new Map(msgs.filter(m => m.rawResponsesItem && m.contentType === 'reasoning').map(m => [m.id, m]));
     const metered = (messages: CoreMessage[]) => budget.forCompression(messages, reasoning);
     function fold(first: boolean) {
-      const count = first ? wire.count(budget) : { tokenCount: budget.baseline() };
+      const count: Partial<ReturnType<Budget['count']>> & { tokenCount: number } = first ? wire.count(budget) : { tokenCount: budget.baseline() };
+      // The kernel cuts large results near the limit whatever the count is based on, and keeps them cut.
+      // An estimate can be several times too high after a lost reply, so keep it just below that threshold.
+      const tokenCount = count.tokenCountSource === 'estimate'
+        ? Math.min(count.tokenCount, Math.ceil(config.truncate.threshold * modelContextLimit) - 1) : count.tokenCount;
       const turn = core.processTurn({
         messages: metered(msgs), state: current.state, config, renderTags: 'text-only',
-        ...count, contentStore: content(),
+        ...count, tokenCount, contentStore: content(),
       });
       if (largeResults && !stale()) keepContent(current, turn.contentStore);
       current.state = turn.state;
@@ -162,7 +166,7 @@ export function createEngine(write: Write = () => { throw new Error('No export w
     const member = budget.member([...new Set(msgs.flatMap(m => m.toolCallId ? [m.toolCallId] : []))]);
     // After branch navigation there is no matching prior bill. Use the new
     // folded send for the chart, not the last branch or the raw history.
-    const tokenCount = format.branching && current !== previous ? send.outbound : turn.tokenCount;
+    const tokenCount = format.branching && current !== previous ? budget.status() : turn.tokenCount;
     const sampleId = current.analysis.observe({ ...turn, tokenCount, messages: metered(turn.messages) }, nudged);
     save();
 

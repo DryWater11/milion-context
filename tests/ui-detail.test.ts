@@ -388,7 +388,7 @@ test('cache use reaches the detail from each round, but not from a side reply', 
   const { send, replies, read } = await conversation(t);
   const usage = (cached: number, written: number) => ({ input_tokens: 0, output_tokens: 5, cache_read_input_tokens: cached,
     cache_creation_input_tokens: written, cache_creation: { ephemeral_5m_input_tokens: written, ephemeral_1h_input_tokens: 0 } });
-  type Cached = { cache?: { hit: number }; samples: { hit?: number }[]; folds: { payback?: { cost: number; after: number } }[] };
+  type Cached = { cache?: { hit: number }; samples: { hit?: number; value: number; estimated?: boolean }[]; folds: { payback?: { cost: number; after: number } }[] };
   const detail = async () => JSON.parse((await read('cached')).body) as Cached;
   replies.push({ stop_reason: 'end_turn', content: [] });
   await send('cached', history);
@@ -401,6 +401,8 @@ test('cache use reaches the detail from each round, but not from a side reply', 
   await send('cached', history, 'side_reply');
   const { cache, samples, folds } = await detail();
   assert.equal(cache!.hit, 70);
+  assert.equal(samples[1]!.value, 100_000);
+  assert.deepEqual(samples.map(s => s.estimated), [true, undefined, true]);
   assert.deepEqual(samples.map(s => s.hit), [undefined, 70, undefined]);
   assert.equal(folds[0]!.payback!.after, 1);
   assert.ok(folds[0]!.payback!.cost > 40_000);

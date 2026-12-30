@@ -455,6 +455,39 @@ test('each terminal event releases an open HTTP response, including hidden round
   assert.equal(closed.size, replies.length);
 });
 
+test('Codex requests reuse the connection when the reply ends after its terminal event', async t => {
+  const ports: (number | undefined)[] = [], ended: Promise<unknown>[] = [];
+  const end = { type: 'response.completed', response: { id: 'resp_1', status: 'completed', output: [] } };
+  const reply: Reply = res => {
+    ports.push(res.socket!.remotePort);
+    ended.push(new Promise(resolve => res.once('close', resolve)));
+    sse(res).write(event(created) + event(end));
+    setTimeout(() => res.end('data: [DONE]\n\n'), 300);
+  };
+  const { send, logs } = await setup(t, [reply, reply, reply]);
+  for (let i = 0; i < 3; i++) {
+    const before = performance.now();
+    joined((await send()).frames);
+    // The client never waits for the end of the upstream reply.
+    if (i) assert.ok(performance.now() - before < 250);
+    await ended[i];
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(new Set(ports).size, 1);
+  assert.deepEqual(logs.map(l => l.connection?.reused), [false, true, true]);
+  assert.equal(typeof logs[0]?.connection?.connectMs, 'number');
+});
+
+test('a reset on a reused Codex connection is reported and the next request works', async t => {
+  const ok = stream([message('end', 'Fine.')], usage(100, 0));
+  const { send, logs } = await setup(t, [ok, res => res.destroy(), ok]);
+  joined((await send()).frames);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal((await send()).status, 409);
+  assert.partialDeepStrictEqual(logs[1]?.network, { code: 'ECONNRESET', reused: true });
+  joined((await send()).frames);
+});
+
 test('Codex accepts CR events and final JSON at EOF, but rejects incomplete JSON', async t => {
   const end = { type: 'response.completed', response: { id: 'resp_1', status: 'completed', output: [] } };
   const raw = event(created) + event(end);
@@ -471,12 +504,26 @@ test('Codex [DONE] on an open socket without a terminal event fails immediately'
   assert.match(raw, /ended the Codex stream early/);
 });
 
+test('a reset after upload is logged separately from a response stream failure', async t => {
+  const { send, logs } = await setup(t, [res => res.destroy()]);
+  assert.equal((await send()).status, 409);
+  assert.partialDeepStrictEqual(logs[0]?.network, { phase: 'waiting', code: 'ECONNRESET', reused: false, closed: 'end' });
+  assert.equal(typeof logs[0]?.network?.connectMs, 'number');
+});
+
+test('a TCP reset is logged differently from a closed connection', async t => {
+  const { send, logs } = await setup(t, [res => { res.socket!.resetAndDestroy(); }]);
+  assert.equal((await send()).status, 409);
+  assert.partialDeepStrictEqual(logs[0]?.network, { code: 'ECONNRESET', closed: 'error' });
+});
+
 test('a connection reset before [DONE] is still a Codex connection failure', async t => {
-  const { send } = await setup(t, [res => {
+  const { send, logs } = await setup(t, [res => {
     sse(res).write(event(created), () => setTimeout(() => res.destroy(), 30));
   }]);
   const { raw } = await send();
   assert.match(raw, /Codex connection failed/);
+  assert.equal(logs[0]?.network?.phase, 'response');
 });
 
 test('a truncated stream after creation fails visibly without a retry trigger', async t => {
@@ -1036,6 +1083,24 @@ test('usage-free removals preserve other measurements and ignore obsolete cycles
   assert.deepEqual(msgs.map(m => m.thinkingTokens), [0, 50]);
 });
 
+test('Codex retries use folded token estimates rather than character bounds across reloads', () => {
+  const body = { input: [user('word '.repeat(100_000))] } as ResponsesRequestBody;
+  const budget = createBudget();
+  budget.usage(120_000, budget.sent(body));
+  const failed = budget.sent(body);
+  assert.ok(failed.outbound >= 500_000);
+  const retry = createBudget();
+  retry.restore(budget.save());
+  const count = retry.count(body);
+  assert.equal(count.tokenCountSource, 'estimate');
+  assert.ok(count.tokenCount > 100_000 && count.tokenCount < 160_000);
+  assert.equal(retry.status(), count.tokenCount);
+  retry.sent(body);
+  assert.deepEqual(retry.count(body), count);
+  retry.usage(115_000);
+  assert.deepEqual(retry.count(body), { tokenCount: 115_000, tokenCountSource: 'usage' });
+});
+
 test('without a usage report only the explicitly removed mass leaves the fallback estimate', () => {
   const budget = createBudget();
   const kept = reasoning('keep');
@@ -1255,4 +1320,13 @@ test('large function output is replaced by a reference and retrieved intact', as
   const receipt = String(seen[1]!.input.at(-1)?.output);
   assert.match(receipt, /m00003\.txt/);
   assert.equal(readFileSync(join(folder, 'exports', 'm00003.txt'), 'utf8'), largeResult);
+});
+
+test('a Codex retry never cuts tool results on an estimate, however large', async t => {
+  const long = (n: number) => Array.from({ length: 6500 }, (_, i) => ['alpha', 'river', 'stone', 'cloud', 'paper'][(i * 7 + n + (i >> 3)) % 5]).join(' ');
+  const input = [developer, user('Start.'), ...Array.from({ length: 45 }, (_, i) => [tool(`t${i}`), result(`t${i}`, long(i))]).flat(), user('go')];
+  const ok = stream([message('end', 'Fine.')], usage(90_000, 80_000));
+  const { send, seen } = await setup(t, [ok, res => res.destroy(), ok]);
+  for (let i = 0; i < 3; i++) await send({ ...request, input });
+  assert.deepEqual(seen.map(b => JSON.stringify(b).split('[truncated for context space]').length - 1), [0, 0, 0]);
 });

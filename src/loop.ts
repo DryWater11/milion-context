@@ -16,6 +16,13 @@ export interface Exchange {
 
 export const frame = (event: { type: string; [key: string]: unknown }) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
+/** Reads what is left of a reply, so that its connection can be reused. A reply that does not end soon is closed. */
+function drain(reply: IncomingMessage) {
+  if (reply.readableEnded || reply.destroyed) return;
+  const timer = setTimeout(() => reply.destroy(), 1000).unref();
+  reply.once('close', () => clearTimeout(timer)).resume();
+}
+
 export async function* sse<T = Event>(reply: IncomingMessage, allowDone = false, onDone?: () => void) {
   const decoder = new TextDecoder();
   let pending = '';
@@ -26,26 +33,30 @@ export async function* sse<T = Event>(reply: IncomingMessage, allowDone = false,
     return { raw: raw + separator, event: data ? JSON.parse(data) as T : null };
   }
   let afterCR = false;
-  for await (const chunk of reply) {
-    const text = decoder.decode(chunk as Buffer, { stream: true });
-    if (!text) continue;
-    pending += afterCR && text.startsWith('\n') ? text.slice(1) : text;
-    const events = pending.split(boundary);
-    pending = events.pop()!;
-    // A bare CR terminates a Codex event immediately, even on an open socket.
-    afterCR = !pending && !!events.at(-1)?.endsWith('\r');
-    for (let i = 0; i < events.length; i += 2) {
-      const parsed = parse(events[i]!, allowDone ? events[i + 1] : undefined);
-      if (!parsed) {
-        onDone?.();
-        return;
+  try {
+    for await (const chunk of allowDone ? reply.iterator({ destroyOnReturn: false }) : reply) {
+      const text = decoder.decode(chunk as Buffer, { stream: true });
+      if (!text) continue;
+      pending += afterCR && text.startsWith('\n') ? text.slice(1) : text;
+      const events = pending.split(boundary);
+      pending = events.pop()!;
+      // A bare CR terminates a Codex event immediately, even on an open socket.
+      afterCR = !pending && !!events.at(-1)?.endsWith('\r');
+      for (let i = 0; i < events.length; i += 2) {
+        const parsed = parse(events[i]!, allowDone ? events[i + 1] : undefined);
+        if (!parsed) {
+          onDone?.();
+          return;
+        }
+        yield parsed;
       }
-      yield parsed;
     }
-  }
-  if (allowDone && pending) {
-    const last = parse(pending + decoder.decode());
-    if (last) yield last;
+    if (allowDone && pending) {
+      const last = parse(pending + decoder.decode());
+      if (last) yield last;
+    }
+  } finally {
+    if (allowDone) drain(reply);
   }
 }
 

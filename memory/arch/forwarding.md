@@ -17,6 +17,9 @@ This describes requests that are not compressed; for conversations see [compress
 - stdout carries one JSON line per request (a log file for the [background proxy](lifetime.md)), the `Completion` fields and nothing else; everything else goes to stderr.
 - The upstream proxy goes to the agent's `proxyEnv` explicitly. For an `http:` upstream the client writes the absolute target
   and `Proxy-Authorization` itself: Node 24's rewrite cannot do that with raw header arrays.
+- A Codex conversation connection failure adds `network` to the completion: error code, socket reuse, elapsed milliseconds in that round and phase (`connect`, `upload`, `waiting` for headers after local flush, or `response`), whether the socket reported an error or just ended (`closed`), and the time until the tunnel and TLS were ready (`connectMs`, missing if they never were).
+  `waiting` can also be a reset during the upload: Node counts a body as sent once the local proxy or the kernel has taken it. These are local observations, not proof of which hop failed.
+  A successful one adds `connection` for its last round: `reused` and `connectMs`.
 - Not forwarded: trailers, and 1xx replies other than `100 Continue`. Header blocks over 1 MiB are refused.
 
 ## Invariants

@@ -58,6 +58,15 @@ export function savedDetail({ state, analysis, archive, budget, contentStore }: 
   });
   const report = cacheReport(replies, events.map((e, i) => ({ ...e, removed: folds[i]!.removed, summary: folds[i]!.summary })),
     typeof budget.save().model === 'string' ? budget.save().model as string : '');
-  return { samples: samples.map(s => ({ ...s, hit: report?.hits.get(s.sampleId ?? '') })), blocks, cache: report?.totals, scale: budget.factor(),
+  // Match the initial upstream round, before a fold can shrink later rounds.
+  // This also corrects historical retry estimates without rewriting session files.
+  const inputs = new Map<string, number>();
+  for (const r of replies) if (!inputs.has(r.sampleId)) inputs.set(r.sampleId, r.input);
+  const chart = samples.map(s => {
+    const id = s.sampleId ?? '';
+    const input = inputs.get(id);
+    return { ...s, value: input ?? s.value, ...(input === undefined && { estimated: true }), hit: report?.hits.get(id) };
+  });
+  return { samples: chart, blocks, cache: report?.totals, scale: budget.factor(),
     folds: events.map((e, i) => ({ ...e, priced: !!folds[i]!.removed && !!e.blocks.length, payback: report?.paybacks[i] })) };
 }

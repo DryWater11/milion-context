@@ -156,7 +156,7 @@ export function createLogs(root = join(homedir(), '.local', 'share', 'milion-con
         method: methods.has(method) ? method : 'other',
         path: paths.has(path) ? path : 'other',
         requestClass: requestClass !== null && classes.has(requestClass) ? requestClass : null,
-        session: info.session, status, durationMs, bytesIn, bytesOut, outcome, rounds, blocks,
+        session: info.session, status, durationMs, bytesIn, bytesOut, outcome, rounds, blocks, connection: info.connection, network: info.network,
       });
     },
     warn(this: void, message: string) { write({ warning: warning(message) }); },

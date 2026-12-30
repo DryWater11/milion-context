@@ -7,6 +7,42 @@ even after they drop out of the 10-entry summary there.
 
 ## Entries
 
+## 2026-12-30 · Fix · Codex connections are reused
+
+**Summary.** All 20 resets logged since the restart of 2026-12-29 hit new connections. The reason they were all new: leaving the stream iterator at the terminal event destroyed the socket. Evidence: [pi.md](../arch/pi.md#codex-connection-resets).
+
+**Changes.** `src/loop.ts`: for Codex, `sse()` no longer destroys the reply when left; `drain()` reads the rest and closes it after 1 s. `src/proxy.ts` and `src/logs.ts`: `connection` on successful Codex requests. Two tests in `tests/pi-compress.test.ts`.
+
+**Decisions.** No retry and no idle limit of our own: a stale connection would show in the log first. The Claude path is unchanged, because it reads each reply to its end.
+
+**Results.** Both tests fail on the old code. `npm test`: 554 passed, 2 skipped, 0 failed. `npm run typecheck` and `npm run lint` clean. No live run.
+
+**Issues and follow-ups.** When our own tool makes another round at once, that round can still open a new connection if the previous reply has not ended. Whether reuse lowers the reset rate is open, see Deferred.
+
+## 2026-12-29 · Fix · Lost replies no longer cut tool results
+
+**Summary.** A request without a reported size (connection failure, probably also a stopped reply) leaves an estimate. At 95% of `modelContextLimit` the kernel's `emergency-truncate` acts on it and keeps the cuts until the next fold. Found because the chart fell after resets without a fold; the chart was right. Evidence: [pi.md](../arch/pi.md#codex-connection-resets).
+
+**Changes.** `src/engine/host.ts`: `fold()` keeps an estimate just below the kernel's threshold. `src/engine/session.ts`: saves carry `measuredCuts`; a save without it loses its cuts when loaded. `src/proxy.ts`: `network` also records `closed` and `connectMs`. Tests in `tests/compress.test.ts`, `tests/pi-compress.test.ts` and `tests/session-clips.test.ts`.
+
+**Decisions.** The user approved the difference from billion-context. The fix is in the host, because the kernel copy stays unmodified. Cuts on a reported size stay. All cuts in older saves are dropped, because a save does not say what caused them.
+
+**Results.** The three behavior tests for estimates and old saves failed before the fix and pass after it. `npm test`: 552 passed, 2 skipped, 0 failed. `npm run test:kernel`: 1706 passed. `npm run typecheck` and `npm run lint` clean. That billion-context 0.1.219 has the flaw comes from reading its installed code, not from a run.
+
+**Issues and follow-ups.** A context that really is full right after a failure is sent whole. If the API rejects it, no size is reported and nothing is cut on the next try either; `/compact` or a fold helps. Loading an old save with cuts costs one cache miss. The running proxy needs a restart to get the fix. The cause of the resets is still open.
+
+## 2026-12-29 · Fix · Codex retry estimates and upstream diagnostics
+
+**Summary.** A failed send could put the character bound on the chart and into compression pressure. Across 97 saved pi sessions, 23 samples exceeded 256,000; no recorded input exceeded 177,626.
+
+**Changes.** `src/engine/budget.ts` and `src/engine/host.ts` use a folded token estimate for unreported Codex sends. `src/engine/detail.ts` and `src/ui/chart.js` match the first reported input by sample ID and label unmatched readings. `src/proxy.ts` and `src/logs.ts` record Codex network failure details. Tests in `tests/pi-compress.test.ts` and `tests/ui-detail.test.ts`.
+
+**Decisions.** Keep conservative bounds for sanity checks, not as a retry token count. Read historical replies without rewriting saves. No changes to connection reuse or retries.
+
+**Results.** `npm test`: 546 passed, 2 skipped, 0 failed. `npm run typecheck` and `npm run lint` passed. Local reset tests distinguish waiting for headers from an interrupted stream.
+
+**Issues and follow-ups.** 38 resets in 2,243 regular pi requests. Existing logs cannot identify which hop reset the connection. Check new network fields after proxy restart and further pi traffic; no live traffic generated for this change.
+
 ## 2026-12-26 · P3 · Daily use, M2 closed, end of genesis
 
 - **Summary:** milion-context can be connected, configured, checked and disconnected with one tool, and starts by itself. The user closed M2 and the project's start phase (genesis) on 2026-12-26 17:48, without the trial week.

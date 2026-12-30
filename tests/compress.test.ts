@@ -403,3 +403,32 @@ test('a body the engine cannot read stops the request', async t => {
   assert.equal(seen.length, 0);
   assert.equal(logs[0]!.outcome, 'stopped');
 });
+
+// 12 tool results of about 6500 tokens each: far below the limit in tokens, above it in characters.
+const words = 'alpha beta gamma delta river stone cloud paper light north'.split(' ');
+const longText = (n: number) => Array.from({ length: 6500 }, (_, i) => words[(i * 7 + n * 3 + (i >> 3)) % 10]).join(' ');
+const toolHistory: Message[] = [{ role: 'user', content: 'start' }, ...Array.from({ length: 12 }, (_, i): Message[] => [
+  { role: 'assistant', content: [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: {} }] },
+  { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: longText(i) }] },
+]).flat()];
+const measured = (input_tokens: number): Reply => res => res.end(JSON.stringify({ content: [], stop_reason: 'end_turn', usage: { input_tokens, output_tokens: 1 } }));
+const cuts = (body: Body) => flat(body).split('[truncated for context space]').length - 1;
+
+test('a retry after a lost reply does not cut tool results on an estimate', async t => {
+  const { send, seen } = await setup(t, [measured(90_000), res => res.destroy(), measured(90_000), measured(90_000)]);
+  const body = { ...request, stream: false, messages: toolHistory };
+  const statuses = [];
+  for (let i = 0; i < 4; i++) statuses.push((await send(body)).status);
+  assert.deepEqual(statuses, [200, 502, 200, 200]);
+  assert.deepEqual(seen.map(cuts), [0, 0, 0, 0]);
+});
+
+test('a context measured as nearly full is still cut, and stays cut after a lost reply', async t => {
+  const { send, seen } = await setup(t, [measured(250_000), res => res.destroy(), measured(200_000)]);
+  const body = { ...request, stream: false, messages: toolHistory };
+  for (let i = 0; i < 3; i++) await send(body);
+  const counts = seen.map(cuts);
+  assert.equal(counts[0], 0);
+  assert.ok(counts[1]! > 0);
+  assert.equal(counts[2], counts[1]);
+});
