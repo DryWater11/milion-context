@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -18,9 +19,13 @@ const help = `Usage: node pi-run.mjs --mode review|implement [options]
   --out-dir PATH        New artifact directory, outside the checkout or git-ignored (default: unique OS temp directory)
   --pi-entry PATH       Run a Pi JavaScript entry point with Node (or set PI_ENTRY)
   --proxy URL           Reach the model through this http(s) proxy (or set PI_PROXY)
-  --help                Show this help`;
+  --start-timeout MIN   Stop Pi if the model has not replied in MIN minutes, and start it again (default: 2)
+  --timeout MIN         Stop Pi after MIN minutes in all (default: 30 for a review, 120 to implement)
+  --help                Show this help
+A restart uses a new session ID, which the launcher prints: continue that session with it.
+Exit: Pi's own code, or 124 when a timeout stopped it.`;
 
-const strings = ['mode', 'repo', 'task', 'task-file', 'range', 'model', 'thinking', 'session-id', 'out-dir', 'pi-entry', 'proxy'];
+const strings = ['mode', 'repo', 'task', 'task-file', 'range', 'model', 'thinking', 'session-id', 'out-dir', 'pi-entry', 'proxy', 'start-timeout', 'timeout'];
 const options = Object.fromEntries(strings.map(name => [name, { type: 'string' }]));
 Object.assign(options, {
   context: { type: 'string', multiple: true },
@@ -102,9 +107,65 @@ function exportCommit(cwd, commit, out) {
   return tree;
 }
 
+// A request can get no answer from the model at all. Pi itself notices only after about 10 minutes, and a new request
+// under the same session ID hung again every time, so a restart takes a new ID. Nothing has run before the first reply.
+const TIMEOUT_EXIT = 124;
+const ATTEMPTS = 3;
+
+function minutes(name, value, fallback) {
+  const number = value === undefined ? fallback : Number(value);
+  if (!(number > 0)) throw new Error(`--${name} must be a positive number of minutes.`);
+  return number * 60_000;
+}
+
+// The session files of an ID. Pi keeps them in one folder per project, or directly in a --session-dir.
+function sessionFiles(dir, id) {
+  const list = path => { try { return readdirSync(path, { withFileTypes: true }); } catch { return []; } };
+  return [dir, ...list(dir).filter(e => e.isDirectory()).map(e => join(dir, e.name))]
+    .flatMap(d => list(d).filter(e => e.name.endsWith(`_${id}.jsonl`)).map(e => join(d, e.name)));
+}
+
+// Whether the model has replied since a time. A changed file is no sign: Pi adds a follow-up's prompt at once, and a
+// fork starts with the old replies.
+function hasReply(dir, id, since) {
+  return sessionFiles(dir, id).some(file => readFileSync(file, 'utf8').split('\n').some(line => {
+    if (!line.includes('"assistant"')) return false;
+    try {
+      const entry = JSON.parse(line);
+      return entry.message?.role === 'assistant' && Date.parse(entry.timestamp) >= since;
+    } catch { return false; } // A line still being written.
+  }));
+}
+
+function killTree(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+  else { try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); } }
+}
+
+// Runs Pi once. Resolves to { status, signal, timedOut: undefined | 'start' | 'total' }.
+function attempt(command, args, options, { dir, id, startMs, deadline }) {
+  return new Promise((done, fail) => {
+    const started = Date.now();
+    const child = spawn(command, args, { ...options, detached: process.platform !== 'win32', windowsHide: true });
+    let timedOut;
+    let replied = false;
+    const timer = setInterval(() => {
+      if (Date.now() >= deadline) timedOut = 'total';
+      else if (!replied && !(replied = hasReply(dir, id, started)) && Date.now() - started >= startMs) timedOut = 'start';
+      if (timedOut) { clearInterval(timer); killTree(child); }
+    }, Math.min(2000, startMs / 4));
+    child.on('error', error => { clearInterval(timer); fail(error); });
+    child.on('exit', (status, signal) => {
+      clearInterval(timer);
+      done(timedOut ? { status: TIMEOUT_EXIT, timedOut } : { status, signal });
+    });
+  });
+}
+
 const diffFlags = ['--no-color', '--no-ext-diff', '--no-textconv'];
 
-function main() {
+async function main() {
   const { values: opts } = parseArgs({ options });
   if (opts.help) { console.log(help); return 0; }
   const review = opts.mode === 'review';
@@ -115,6 +176,8 @@ function main() {
   if ((!review || followUp) && !opts.task?.trim() && !opts['task-file']) throw new Error('Provide --task or --task-file.');
   if ((opts.range || opts.path?.length) && (!review || followUp)) throw new Error('--range and --path are for initial reviews only.');
   if (session !== undefined && !/^[a-z\d](?:[a-z\d._-]*[a-z\d])?$/i.test(session)) throw new Error('Invalid --session-id.');
+  const startMs = minutes('start-timeout', opts['start-timeout'], 2);
+  const totalMs = minutes('timeout', opts.timeout, review ? 30 : 120);
   const env = piEnv(opts.proxy ?? process.env.PI_PROXY);
   const [command, ...launcherArgs] = piCommand(opts['pi-entry'] ?? process.env.PI_ENTRY);
   const cwd = git(resolve(opts.repo ?? '.'), ['rev-parse', '--show-toplevel']).toString().replace(/\r?\n$/, '');
@@ -169,10 +232,9 @@ function main() {
   if (opts.task) prompt.push(opts.task);
   save('prompt.md', `${prompt.join('\n\n')}\n`);
 
-  const args = [...launcherArgs, '--print'];
+  const args = ['--print'];
   if (opts.model) args.push('--model', opts.model);
   if (opts.thinking) args.push('--thinking', opts.thinking);
-  args.push(...(session ? ['--session-id', session] : ['--no-session']));
   if (review) args.push('--no-approve', '--no-extensions', '--no-mcp', '--tools', 'read,grep,find,ls');
   args.push(...[...attachments, join(out, 'prompt.md')].map(path => `@${path}`));
   args.push('Follow the instructions in the attached prompt.md.');
@@ -183,29 +245,52 @@ function main() {
     save(`staged-${label}.patch`, git(cwd, ['diff', ...diffFlags, '--cached']));
   }
   if (!review) snapshot('before');
+  // An ephemeral run also needs a session file to be watched: it gets its own folder, removed at the end.
+  const ownSessions = join(out, 'session');
+  const sessionDir = session
+    ? process.env.PI_CODING_AGENT_SESSION_DIR || join(process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'), 'sessions')
+    : ownSessions;
   const stdout = join(out, 'output.md');
   const stderr = join(out, 'stderr.log');
   const stdoutFd = openSync(stdout, 'w', 0o600);
   let stderrFd;
   let result;
+  let id = session ?? randomUUID();
   try {
     stderrFd = openSync(stderr, 'w', 0o600);
-    result = spawnSync(command, args, { cwd: piCwd, env, stdio: ['ignore', stdoutFd, stderrFd] });
+    const deadline = Date.now() + totalMs;
+    let from = [];
+    for (let n = 1; ; n++) {
+      const sessionArgs = [...from, '--session-id', id, ...(session ? [] : ['--session-dir', ownSessions])];
+      // The options go first: what follows the attachments is the message.
+      result = await attempt(command, [...launcherArgs, ...sessionArgs, ...args], { cwd: piCwd, env, stdio: ['ignore', stdoutFd, stderrFd] },
+        { dir: sessionDir, id, startMs, deadline });
+      if (result.timedOut !== 'start') break;
+      console.error(`pi-run: no reply from the model in ${startMs / 60_000} min (attempt ${n} of ${ATTEMPTS}, session ${id}); stopped Pi`);
+      if (n === ATTEMPTS) break;
+      if (!session) { id = randomUUID(); continue; }
+      if (sessionFiles(sessionDir, session).length) from = ['--fork', session];
+      let suffix = n + 1;
+      while (sessionFiles(sessionDir, `${session}-r${suffix}`).length) suffix++;
+      id = `${session}-r${suffix}`;
+    }
   } finally {
     closeSync(stdoutFd);
     if (stderrFd !== undefined) closeSync(stderrFd);
+    rmSync(ownSessions, { recursive: true, force: true });
     if (piCwd !== cwd) for (const name of ['tree', 'tree.index']) rmSync(join(out, name), { recursive: true, force: true });
   }
   process.stdout.write(readFileSync(stdout));
   process.stderr.write(readFileSync(stderr));
   if (!review) snapshot('after');
-  if (result.error) throw result.error;
+  if (result.timedOut === 'total') console.error(`pi-run: stopped Pi after ${totalMs / 60_000} min (--timeout)`);
+  if (session && id !== session && !result.timedOut) console.error(`pi-run: the session ID changed; continue with --session-id ${id}`);
   if (result.signal) console.error(`Pi stopped by ${result.signal}`);
   return result.status ?? 1;
 }
 
 try {
-  process.exitCode = main();
+  process.exitCode = await main();
 } catch (error) {
   console.error(`pi-run: ${error.message}`);
   process.exitCode = 1;

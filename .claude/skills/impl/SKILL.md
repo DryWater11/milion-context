@@ -88,17 +88,14 @@ run is done (or stopped) and where the note is.
 ## Notify
 
 The user is away, so notify them when the run ends: every step is done, or a stop reason fired. Never per step. After the
-review note is written and just before your final message, send one line both ways. Keep it under 200 characters, leading
+review note is written and just before your final message, send one desktop notification. Keep it under 200 characters, leading
 with what they would act on:
 
 - done: `P12 done: 5/5 steps, 1 gate check open. Ready to review.`
 - stopped: `P12 stopped at step 3/5: needs a decision on the file format.`
 
-1. **Desktop:** `C:/Users/pyram/miniconda3/envs/based/python.exe -I .claude/skills/impl/notify.py 'milion-context' '<line>'`.
-   If it exits 1, give the reason in your final message.
-2. **Phone:** the `PushNotification` tool (load it with ToolSearch if it is deferred). It reaches a phone only while Remote
-   Control is connected. Its "Terminal notification sent" does not mean anything was shown: many terminals, Windows
-   Terminal among them, show nothing, so it never replaces 1. No such tool, or "not sent": carry on.
+Run `C:/Users/pyram/miniconda3/envs/based/python.exe -I .claude/skills/impl/notify.py 'milion-context' '<line>'`.
+If it exits 1, give the reason in your final message.
 
 ## After the user reviews
 

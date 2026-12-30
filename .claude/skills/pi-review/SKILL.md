@@ -12,7 +12,8 @@ result to relay.
 
 ## Run
 
-From the project root, with the Bash tool in the background or with a 600000 ms timeout (a review can take minutes):
+From the project root, in the background, or in the foreground with your command tool's timeout at 10 minutes or more
+(a review can take minutes):
 
 ```
 node .claude/skills/pi-review/scripts/pi-run.mjs --mode review --model openai-codex/gpt-6.3-astra --proxy http://127.0.0.1:10808 --path . --path ":(exclude)package-lock.json" --path ":(exclude)vendor" --task-file <criteria file> --context <spec file>
@@ -33,6 +34,10 @@ node .claude/skills/pi-review/scripts/pi-run.mjs --mode review --model openai-co
 Each run is a fresh session, so a round never inherits the previous one's view. Pi gets only its `read`, `grep`,
 `find` and `ls` tools, with extensions and MCP off. That is a tool restriction, not a sandbox.
 
+**No reply.** Sometimes the model never answers Pi's first request. The launcher stops Pi after 2 minutes without a
+reply (`--start-timeout`) and starts it again under a new session ID, three attempts in all. It also stops a run at
+`--timeout` (30 minutes for a review, 120 to implement). Exit 124 means a timeout stopped it.
+
 ## Use the report
 
 1. The launcher prints the report and the path of its artifacts (`prompt.md`, `scope.patch`, `output.md`,
@@ -40,5 +45,5 @@ Each run is a fresh session, so a round never inherits the previous one's view. 
 2. Check every finding against the code. Fix the confirmed ones; record the rejected ones with the reason.
 3. Label what stays uncertain.
 
-`--help` lists every option. The script is a copy of hg-init's `pi-agent` launcher; after changing it run
+`--help` lists every option. The script is hg-init's `pi-agent` launcher plus the watchdog; after changing it run
 `node --test .claude/skills/pi-review/scripts/pi-run.test.mjs`.

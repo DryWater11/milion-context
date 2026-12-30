@@ -33,4 +33,4 @@ For a one-way door, or an interface many callers will learn: sketch two genuinel
 example, the smallest possible one against one shaped for the most common caller) before recommending. For each:
 the interface, a call site, what it hides, its dependencies, where it is thin. Compare them on depth, where change
 will concentrate, and seam placement, then recommend one (or a hybrid) in the question. Parallel subagents for the
-sketches only when the user asks for them.
+sketches only when the user asks for them and you have them.

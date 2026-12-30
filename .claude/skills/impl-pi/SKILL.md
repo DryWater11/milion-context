@@ -29,7 +29,8 @@ Builder and reviewer use the same model, so they can share a blind spot: read th
    `npm run typecheck`, `npm run lint` and `npm test`; and these limits: don't commit, push or switch branches, don't
    edit `memory/`, `.claude/`, `.hourglass/` or `vendor/` (unless the step is about `vendor/`), don't stop processes
    it did not start, and don't touch port 18789, `~/.claude` or `~/.pi`.
-3. Run the builder from the project root, in the background (a step can outlast the 10-minute limit):
+3. Run the builder from the project root, in the background (a step can outlast a 10-minute limit). If your agent
+   cannot run commands in the background, run it in the foreground with your command tool's timeout above `--timeout`:
    ```
    node .claude/skills/pi-review/scripts/pi-run.mjs --mode implement --model openai-codex/gpt-6.3-astra --proxy http://127.0.0.1:10808 --session-id <plan>-s<n> --task-file <brief> --context CLAUDE.md --context memory/spec_build.md --context <spec file the step names>
    ```
@@ -46,6 +47,9 @@ Send the exact failing output, or the review findings you confirmed against the 
 node .claude/skills/pi-review/scripts/pi-run.mjs --mode implement --model openai-codex/gpt-6.3-astra --proxy http://127.0.0.1:10808 --session-id <plan>-s<n> --follow-up --task-file <fix brief>
 ```
 
+If the launcher printed `the session ID changed`, use the ID it gives from then on: a run that got no reply is restarted
+under a new one (see [/pi-review](../pi-review/SKILL.md)), and the history is only in that session.
+
 Then rerun the checks yourself. `/impl`'s limits on rounds count these follow-ups. For the user's change requests
 days later, reuse the session if pi still has it; otherwise use a new session ID and a full brief.
 
@@ -54,8 +58,9 @@ The orchestrator writes the records: `memory/`, the review note and commit messa
 ## When pi cannot run
 
 A non-zero exit, an empty report, or no change where one was due means the builder **did not finish**. Read
-`stderr.log` in the artifact directory the launcher printed, look at any partial change, and retry once. If it fails
-again, stop and wake the user as for a stop reason: don't build the step yourself, and don't switch model or
-provider. When only the reviewer cannot run, do as `/impl`'s Review method says.
+`stderr.log` in the artifact directory the launcher printed, look at any partial change, and retry once. After exit 124
+with no reply (the launcher already tried three times), start a first run under a new session ID, but keep the ID for a
+follow-up: its history is there. If it fails again, stop and wake the user as for a stop reason: don't build the step
+yourself, and don't switch model or provider. When only the reviewer cannot run, do as `/impl`'s Review method says.
 
 In the review note, add per step: the builder's session ID and the number of follow-ups.

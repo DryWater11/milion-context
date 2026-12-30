@@ -11,8 +11,9 @@ metadata:
 
 A recurring agent mistake is a bug in the environment, not only in the model. Fix the environment.
 
-Argument: which session (default: the current one). For a past session, read its transcript under
-`~/.claude/projects/` instead of relying on memory.
+Argument: which session (default: the current one). For a past session, read its transcript instead of
+relying on memory: under `~/.claude/projects/` (Claude Code) or `~/.pi/agent/sessions/` (Pi), in the folder named
+after the project's path.
 
 ## 1. Collect
 
@@ -38,7 +39,7 @@ step, an audit check. Only when the answer is no does it become a written rule. 
 
 1. A compiler flag, type, or test.
 2. A linter rule or CI job (no CI yet).
-3. A Claude Code hook in `.claude/settings.json` (blocks or warns on the tool call itself).
+3. A Claude Code hook in `.claude/settings.json` (blocks or warns on the tool call itself; Pi does not run it, so a rule for both agents goes in a git hook or 1–2).
 4. A check in `/bookkeep audit` or `/build-gate`.
 5. A rule in the project's own workflow skill where the work happens (`/impl`, `/grill`, `/bookkeep`): a caveat about how this project is built, reviewed or released belongs in the skill that does it, not in a spec file.
 6. A line in `memory/spec_impl.md` **Lessons**, or a gotcha in `memory/spec_build.md` with the exact error text.

@@ -15,7 +15,7 @@ Close the gap between what the user means and what an agent would build. No code
 
 `memory/SPEC.md`, the topic files the idea touches, `GLOSSARY.md` and `adr/` in that tree if they exist,
 and the Plans and Deferred sections of `spec_impl.md`. Facts are your job: look them up in the code and docs
-(an Explore subagent for wide searches), never ask the user for something you can find.
+(a read-only subagent for wide searches, if you have one), never ask the user for something you can find.
 
 ## 2. Grill in rounds
 
