@@ -13,3 +13,6 @@ prototypes/
 
 # Python bytecode from the skill scripts
 __pycache__/
+
+# Personal notes
+/vision_user.md
